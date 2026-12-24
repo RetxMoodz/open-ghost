@@ -1,0 +1,448 @@
+#!/usr/bin/env node
+// Checks the local egress bridge end to end on any platform.
+//
+//   1. spawn a stub engine that speaks `serve --hostname ... --port 0`
+//   2. spawn packaging/egress-bridge.mjs in front of it with a temp state file
+//   3. assert /_openghostapp/egress* and bare /egress are answered
+//   4. assert /egress/config and /egress/probe persist state to openghost-egress.json
+//   5. assert unrelated requests (including SSE) are proxied to the engine
+//   6. stop the bridge and confirm the stub engine is reaped
+//
+// Usage: node scripts/test-egress-bridge.mjs [--json]
+// Exit codes: 0 pass, 1 failure, 2 usage error.
+
+import fs from 'node:fs'
+import fsp from 'node:fs/promises'
+import http from 'node:http'
+import net from 'node:net'
+import os from 'node:os'
+import path from 'node:path'
+import { spawn } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import { warpStatusConnected } from '../packaging/egress-bridge.mjs'
+
+const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const BRIDGE = path.join(repo, 'packaging', 'egress-bridge.mjs')
+const SHIM = path.join(repo, 'packaging', 'stock-engine-service.js')
+const json = process.argv.includes('--json')
+const results = []
+
+function assert(condition, message) {
+  if (!condition) throw new Error(message)
+}
+
+async function check(name, fn) {
+  try {
+    const detail = await fn()
+    results.push({ name, ok: true, detail: detail ?? 'ok' })
+    if (!json) console.log(`  [ok]   ${name}${detail ? ` (${detail})` : ''}`)
+  } catch (err) {
+    results.push({ name, ok: false, detail: err.message })
+    if (!json) console.log(`  [fail] ${name}: ${err.message}`)
+  }
+}
+
+function killTree(pid) {
+  try {
+    if (process.platform === 'win32') {
+      spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).unref()
+    } else {
+      process.kill(pid, 'SIGTERM')
+    }
+  } catch {}
+}
+
+function alive(pid) {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function waitForLine(child, pattern, timeoutMs = 20000) {
+  return new Promise((resolve, reject) => {
+    let tail = ''
+    const timer = setTimeout(() => reject(new Error(`timed out waiting for ${pattern}; tail=${tail.slice(-300)}`)), timeoutMs)
+    const onData = (chunk) => {
+      tail += chunk.toString('utf8')
+      const match = pattern.exec(tail)
+      if (match) {
+        clearTimeout(timer)
+        child.stdout.off('data', onData)
+        child.stderr.off('data', onData)
+        resolve(match[1] ?? tail.trim())
+      }
+    }
+    child.stdout.on('data', onData)
+    child.stderr.on('data', onData)
+    child.once('close', (code) => {
+      clearTimeout(timer)
+      reject(new Error(`process exited ${code} before match; tail=${tail.slice(-300)}`))
+    })
+  })
+}
+
+if (!json) console.log('== Egress bridge')
+
+const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'openghost-egress-test-'))
+
+await check('shim and bridge sources carry their markers', () => {
+  assert(fs.readFileSync(BRIDGE, 'utf8').includes('openghost: local egress bridge'), 'bridge marker missing')
+  assert(fs.readFileSync(SHIM, 'utf8').includes('openghost: stock-engine service shim'), 'shim marker missing')
+  return 'markers present'
+})
+
+const stub = path.join(root, 'stub-engine.mjs')
+await fsp.writeFile(stub, [
+  "import http from 'node:http'",
+  "const args = process.argv.slice(2)",
+  "if (!args.includes('serve')) process.exit(1)",
+  "if (args.includes('--service')) process.exit(1)",
+  "const idx = args.indexOf('--port')",
+  "const port = idx === -1 ? 0 : Number(args[idx + 1])",
+  "http.createServer((req, res) => {",
+  "  if (req.url === '/api/ping') { res.writeHead(200, {'content-type':'text/plain'}); res.end('pong'); return }",
+  "  if (req.url.startsWith('/api/skill')) { res.writeHead(200, {'content-type':'application/json'}); res.end(JSON.stringify({location:{directory:'/tmp'},data:[{name:'demo-skill',description:'stock engine shape',location:'/builtin/demo-skill.md',content:'body'}]})); return }",
+  "  if (req.url === '/api/stream') { res.writeHead(200, {'content-type':'text/event-stream'}); res.write('data: ok\\n\\n'); res.end(); return }",
+  "  if (req.method === 'POST' && req.url.startsWith('/api/session/') && req.url.endsWith('/prompt')) {",
+  "    let raw = ''",
+  "    req.on('data', (chunk) => { raw += chunk })",
+  "    req.on('end', () => {",
+  "      let parsed = {}",
+  "      try { parsed = JSON.parse(raw || '{}') } catch {}",
+  "      if (!parsed.prompt) { res.writeHead(400, {'content-type':'application/json'}); res.end(JSON.stringify({_tag:'InvalidRequestError', message:'Missing key at [\"prompt\"]'})); return }",
+  "      res.writeHead(200, {'content-type':'application/json'}); res.end(JSON.stringify({data:{id:parsed.id ?? 'msg_stub', sessionID:'ses_stub', prompt:parsed.prompt, delivery:parsed.delivery ?? 'steer'}}))",
+  "    })",
+  "    return",
+  "  }",
+  "  if (req.url.startsWith('/api/')) { res.writeHead(200, {'content-type':'text/html; charset=utf-8'}); res.end('<!doctype html><html><body>spa</body></html>'); return }",
+  "  if (req.url.startsWith('/vcs')) { res.writeHead(200, {'content-type':'application/json'}); res.end(JSON.stringify({branch:'main',default_branch:'master'})); return }",
+  "  res.writeHead(200, {'content-type':'application/json'}); res.end(JSON.stringify({engine:true,url:req.url}))",
+  "}).listen(port, '127.0.0.1', () => console.log('stub listening on http://127.0.0.1:' + server.address().port))",
+].join('\n').replace("http.createServer", "const server = http.createServer"), 'utf8')
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer()
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address()
+      server.close(() => resolve(port))
+    })
+  })
+}
+
+// A fake warp-cli plus a fake SOCKS5 WARP proxy let the rotation path run
+// without touching the host's real WARP install or the network.
+const warpPort = await freePort()
+const warpState = path.join(root, 'warp-state.json')
+const warpCalls = path.join(root, 'warp-calls.log')
+const warpIp = path.join(root, 'warp-ip.txt')
+await fsp.writeFile(warpState, JSON.stringify({ connected: false, protocol: 'MASQUE', identity: 0 }))
+await fsp.writeFile(warpIp, '203.0.113.10')
+const warpScript = path.join(root, 'fake-warp-cli.mjs')
+await fsp.writeFile(warpScript, [
+  "import fs from 'node:fs'",
+  `const stateFile = ${JSON.stringify(warpState)}`,
+  `const callsFile = ${JSON.stringify(warpCalls)}`,
+  `const ipFile = ${JSON.stringify(warpIp)}`,
+  `const proxyPort = ${warpPort}`,
+  "const args = process.argv.slice(2)",
+  "fs.appendFileSync(callsFile, args.join(' ') + '\\n')",
+  "const state = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) : { connected: false, protocol: 'MASQUE', identity: 0 }",
+  "const save = () => fs.writeFileSync(stateFile, JSON.stringify(state))",
+  "const cmd = args.join(' ')",
+  "if (cmd === 'status') { console.log(state.connected ? 'Status update: Connected\\nNetwork: unstable' : 'Status update: Disconnected'); process.exit(0) }",
+  "if (cmd === 'settings') { console.log('Merged configuration:\\n\\t(consumer overrides)\\tMode: WarpProxy on port ' + proxyPort + '\\n\\t(consumer overrides)\\tWARP tunnel protocol: ' + state.protocol); process.exit(0) }",
+  "if (args[0] === 'tunnel' && args[1] === 'protocol' && args[2] === 'set') { state.protocol = args[3].toUpperCase(); save(); process.exit(0) }",
+  "if (cmd === 'connect') { state.connected = true; save(); process.exit(0) }",
+  "if (cmd === 'disconnect') { state.connected = false; save(); process.exit(0) }",
+  "if (cmd === 'registration new') { state.identity += 1; fs.writeFileSync(ipFile, '203.0.113.' + (10 + state.identity)); save(); process.exit(0) }",
+  "if (cmd === 'registration delete') { process.exit(0) }",
+  "if (args[0] === 'mode' || args[0] === 'proxy') { process.exit(0) }",
+  "process.exit(0)",
+].join('\n'), 'utf8')
+const warpLauncher = process.platform === 'win32'
+  ? path.join(root, 'fake-warp-cli.cmd')
+  : path.join(root, 'fake-warp-cli.sh')
+if (process.platform === 'win32') {
+  await fsp.writeFile(warpLauncher, `@echo off\r\n"${process.execPath}" "${warpScript}" %*\r\n`, 'utf8')
+} else {
+  await fsp.writeFile(warpLauncher, `#!/bin/sh\nexec "${process.execPath}" "${warpScript}" "$@"\n`, 'utf8')
+  await fsp.chmod(warpLauncher, 0o755)
+}
+
+const socksServer = net.createServer((socket) => {
+  let stage = 'greet'
+  let buf = Buffer.alloc(0)
+  socket.on('data', (chunk) => {
+    buf = Buffer.concat([buf, chunk])
+    for (;;) {
+      if (stage === 'greet') {
+        if (buf.length < 2 || buf.length < 2 + buf[1]) return
+        const methods = buf[1]
+        socket.write(Buffer.from([5, 0]))
+        buf = buf.subarray(2 + methods)
+        stage = 'request'
+      } else if (stage === 'request') {
+        if (buf.length < 5) return
+        const atyp = buf[3]
+        const addrLen = atyp === 1 ? 4 : atyp === 3 ? 1 + buf[4] : 16
+        const need = 4 + addrLen + 2
+        if (buf.length < need) return
+        socket.write(Buffer.from([5, 0, 0, 1, 0, 0, 0, 0, 0, 0]))
+        buf = buf.subarray(need)
+        stage = 'http'
+      } else if (stage === 'http') {
+        if (buf.indexOf('\r\n\r\n') < 0) return
+        const ip = fs.readFileSync(warpIp, 'utf8').trim()
+        const body = `ip=${ip}\nwarp=on\ncolo=TST\nloc=XX\n`
+        socket.end(`HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: ${Buffer.byteLength(body)}\r\nconnection: close\r\n\r\n${body}`)
+        stage = 'done'
+        return
+      } else {
+        return
+      }
+    }
+  })
+  socket.on('error', () => {})
+})
+await new Promise((resolve) => socksServer.listen(warpPort, '127.0.0.1', resolve))
+
+const stateFile = path.join(root, 'service.json')
+let bridgeChild = null
+let bridgeUrl = null
+
+const engineLauncher = process.platform === 'win32'
+  ? path.join(root, 'stub-engine.cmd')
+  : stub
+if (process.platform === 'win32') {
+  await fsp.writeFile(engineLauncher, `@echo off\r\n"${process.execPath}" "${stub}" %*\r\n`, 'utf8')
+}
+
+await check('warp-cli status text is parsed in every shape', () => {
+  assert(warpStatusConnected('Status update: Connected'), 'modern Connected line not parsed')
+  assert(warpStatusConnected('Connected'), 'legacy Connected line not parsed')
+  assert(warpStatusConnected('{"status":"Connected"}'), 'JSON Connected status not parsed')
+  assert(!warpStatusConnected('Status update: Connecting'), 'Connecting treated as Connected')
+  assert(!warpStatusConnected('Status update: Disconnected'), 'Disconnected treated as Connected')
+  assert(!warpStatusConnected('Network: unstable'), 'unrelated text treated as Connected')
+  return 'Connected / Connecting / Disconnected'
+})
+
+await check('bridge starts in front of the stub engine', async () => {
+  bridgeChild = spawn(process.execPath, [BRIDGE, '--engine', engineLauncher, '--state', stateFile], {
+    windowsHide: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, OPENGHOST_WARP_CLI: warpLauncher, OPENGHOST_WARP_PROXY_PORT: String(warpPort), OPENGHOST_TRACE_URL: 'http://warp.test/cdn-cgi/trace' },
+  })
+  const line = await waitForLine(bridgeChild, /listening on (http:\/\/[^\s]+)/)
+  bridgeUrl = line.replace(/[.,;]+$/, '')
+  assert(alive(bridgeChild.pid), 'bridge died after listening')
+  return bridgeUrl
+})
+
+await check('public and bare egress prefixes return config, state and capabilities', async () => {
+  for (const prefix of ['/_openghostapp/egress', '/egress']) {
+    const response = await fetch(bridgeUrl + prefix)
+    assert(response.status === 200, `${prefix} returned ${response.status}`)
+    const body = await response.json()
+    assert(body.config && body.state && body.capabilities, `${prefix} payload incomplete`)
+    assert(body.config.autoRotateOnLimit === true, `${prefix} missing default config`)
+  }
+  return '2 prefixes answered'
+})
+
+await check('public custom routes translate to the engine wire prefix', async () => {
+  const response = await fetch(bridgeUrl + '/_openghostapp/reset-limits', { method: 'GET' })
+  const body = await response.json()
+  assert(response.status === 200, `translate status ${response.status}`)
+  const bridgeSource = fs.readFileSync(path.join(repo, 'packaging', 'egress-bridge.mjs'), 'utf8')
+  const wirePrefix = /const ENGINE_WIRE_PREFIX = '([^']+)'/.exec(bridgeSource)?.[1]
+  assert(wirePrefix, 'could not read ENGINE_WIRE_PREFIX from bridge source')
+  const expected = wirePrefix + '/reset-limits'
+  assert(body.url === expected, `expected ${expected}, got ${body.url}`)
+  return 'translated /_openghostapp/* to engine wire prefix'
+})
+
+await check('config POST persists openghost-egress.json', async () => {
+  const response = await fetch(bridgeUrl + '/_openghostapp/egress/config', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ enabled: true, activeMethod: 'tor', autoRotateOnLimit: false }),
+  })
+  assert(response.status === 200, `config status ${response.status}`)
+  const body = await response.json()
+  assert(body.config.activeMethod === 'tor', 'config not echoed')
+  await fsp.access(path.join(root, 'openghost-egress.json'))
+  return 'state file written'
+})
+
+await check('engine requests and SSE streams are proxied', async () => {
+  const ping = await fetch(bridgeUrl + '/api/ping')
+  assert(ping.status === 200 && (await ping.text()) === 'pong', 'proxy /api/ping failed')
+  const stream = await fetch(bridgeUrl + '/api/stream')
+  assert(stream.status === 200 && (await stream.text()).includes('data: ok'), 'proxy SSE failed')
+  return 'HTTP + SSE proxied'
+})
+
+await check('stock HTML fallbacks on fork-only /api routes become JSON', async () => {
+  const inbox = await fetch(bridgeUrl + '/api/session/ses_test/inbox')
+  assert(inbox.status === 200, `inbox status ${inbox.status}`)
+  assert((inbox.headers.get('content-type') ?? '').includes('application/json'), `inbox content-type ${inbox.headers.get('content-type')}`)
+  const inboxBody = await inbox.json()
+  assert(Array.isArray(inboxBody.data) && inboxBody.data.length === 0, 'inbox data not an empty array')
+
+  const vcs = await fetch(bridgeUrl + '/api/vcs?location[directory]=' + encodeURIComponent(root))
+  assert(vcs.status === 200, `vcs status ${vcs.status}`)
+  assert((vcs.headers.get('content-type') ?? '').includes('application/json'), `vcs content-type ${vcs.headers.get('content-type')}`)
+  const vcsBody = await vcs.json()
+  assert(vcsBody.location?.directory === root, 'vcs location missing')
+  assert(vcsBody.data?.branch?.current === 'main' && vcsBody.data?.branch?.default === 'master', 'vcs branch not translated')
+
+  const missing = await fetch(bridgeUrl + '/api/not-a-real-route')
+  assert(missing.status === 404, `missing route status ${missing.status}`)
+  assert((missing.headers.get('content-type') ?? '').includes('application/json'), 'missing route is not JSON')
+  const missingBody = await missing.json()
+  assert(typeof missingBody.message === 'string', 'missing route message missing')
+
+  const stats = await fetch(bridgeUrl + '/api/experimental/session/stats')
+  assert(stats.status === 200, `stats status ${stats.status}`)
+  const statsBody = await stats.json()
+  assert(statsBody.data && typeof statsBody.data.sessions === 'number', 'stats shape wrong')
+  return 'HTML fallbacks answered with JSON'
+})
+
+await check('stock /api/skill payload gains Skill.Info id and path', async () => {
+  const response = await fetch(bridgeUrl + '/api/skill')
+  assert(response.status === 200, `status ${response.status}`)
+  const body = await response.json()
+  assert(Array.isArray(body.data) && body.data.length === 1, 'skill list missing')
+  const skill = body.data[0]
+  assert(skill.id === 'demo-skill', `id not filled from name: ${skill.id}`)
+  assert(skill.path === '/builtin/demo-skill.md', `path not filled from location: ${skill.path}`)
+  assert(skill.content === 'body' && skill.description === 'stock engine shape', 'content/description dropped')
+  assert(skill.autoinvoke === false, 'autoinvoke default missing')
+  assert(body.location?.directory === '/tmp', 'envelope location lost')
+  return 'id + path + autoinvoke added'
+})
+
+await check('fork prompt bodies are translated for the stock engine', async () => {
+  const response = await fetch(bridgeUrl + '/api/session/ses_test/prompt', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      id: 'msg_test',
+      text: 'hello',
+      files: [{ type: 'file', mime: 'text/plain', filename: 'a.txt', url: 'file:///tmp/a.txt' }],
+      agents: [{ name: 'build' }],
+      skills: [{ name: 'x' }],
+      metadata: { source: 'test' },
+      delivery: 'queue',
+    }),
+  })
+  assert(response.status === 200, `prompt status ${response.status}`)
+  const body = await response.json()
+  assert(body.data?.prompt?.text === 'hello', 'prompt text not translated')
+  assert(body.data.prompt.files?.[0]?.uri === 'file:///tmp/a.txt', 'file uri not translated')
+  assert(body.data.prompt.files?.[0]?.name === 'a.txt', 'file name not translated')
+  assert(body.data.prompt.agents?.[0]?.name === 'build', 'agent not translated')
+  assert(body.data.prompt.skills === undefined && body.data.prompt.metadata === undefined, 'fork-only keys leaked into the retry')
+  return 'retried with {prompt:{text,...}}'
+})
+
+await check('bridge refuses WARP rotation and leaves it to the reset engine', async () => {
+  const response = await fetch(bridgeUrl + '/_openghostapp/egress/rotate', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ method: 'cloudflare-warp' }),
+  })
+  assert(response.status === 200, `rotate status ${response.status}`)
+  const body = await response.json()
+  assert(body.ok === false, 'bridge reported a successful WARP rotation')
+  assert(/Reset limit/.test(body.result?.detail ?? ''), `unexpected detail: ${body.result?.detail}`)
+  let calls = ''
+  try { calls = fs.readFileSync(warpCalls, 'utf8') } catch {}
+  assert(!/registration new|^disconnect$|^mode\b/m.test(calls), 'bridge mutated WARP state')
+  return 'rotation deferred to reset engine'
+})
+
+await check('unknown egress route returns structured error, not HTML 404', async () => {
+  const response = await fetch(bridgeUrl + '/_openghostapp/egress/nonexistent', { method: 'POST' })
+  assert(response.status === 404, `status ${response.status}`)
+  const body = await response.json()
+  assert(typeof body.error === 'string', 'missing error message')
+  return body.error
+})
+
+await check('usage limits cap prompt dispatches and report state', async () => {
+  const api = (suffix, init) => fetch(bridgeUrl + '/_openghostapp/usage' + suffix, init)
+  const post = (body) => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  const prompt = (session) => fetch(bridgeUrl + `/api/session/${session}/prompt`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ prompt: { text: 'hello usage' } }),
+  })
+
+  // Earlier prompt translation check already consumed one request: reset first.
+  let res = await api('/reset', post({}))
+  assert(res.status === 200, `reset status ${res.status}`)
+  let body = await (await api('')).json()
+  assert(body.state.requests === 0 && body.state.blocked === 0, 'reset did not clear counters')
+
+  res = await api('/config', post({ config: { usage: { dailyRequestLimit: 2, perSessionLimit: 0, dailyTokenLimit: 0 } } }))
+  assert(res.status === 200, `config status ${res.status}`)
+
+  assert((await prompt('ses_a')).status === 200, 'first prompt blocked early')
+  assert((await prompt('ses_a')).status === 200, 'second prompt blocked early')
+  const third = await prompt('ses_a')
+  assert(third.status === 429, `third prompt status ${third.status}`)
+  const thirdBody = await third.json()
+  assert(thirdBody.code === 'usage_limit' && thirdBody.limit === 'daily-requests', `gate code/limit ${thirdBody.code}/${thirdBody.limit}`)
+
+  // Per-session cap: block the repeat inside one session, allow another.
+  await api('/reset', post({}))
+  await api('/config', post({ config: { usage: { dailyRequestLimit: 0, perSessionLimit: 1 } } }))
+  assert((await prompt('ses_a')).status === 200, 'session cap first prompt blocked')
+  assert((await prompt('ses_a')).status === 429, 'session cap repeat passed')
+  assert((await prompt('ses_b')).status === 200, 'session cap leaked across sessions')
+
+  body = await (await api('?session=ses_a')).json()
+  assert(body.state.enabled === true && body.state.sessions.ses_a.requests === 1, 'summary sessions off')
+  assert(body.session?.requests === 1, 'session query not answered')
+  assert(typeof body.state.ratio === 'number', 'summary ratio missing')
+  await fsp.access(path.join(root, 'openghost-usage.json'))
+
+  // Disabling the gate restores pass-through.
+  await api('/config', post({ config: { usage: { enabled: false } } }))
+  assert((await prompt('ses_a')).status === 200, 'disabled gate still blocking')
+  await api('/config', post({ config: { usage: { enabled: true, dailyRequestLimit: 0, perSessionLimit: 0 } } }))
+  return '429 gate + summary + ledger file'
+})
+
+await check('stopping the bridge reaps the engine', async () => {
+  assert(bridgeChild?.pid > 0, 'bridge pid missing')
+  const pid = bridgeChild.pid
+  killTree(pid)
+  let stopped = false
+  for (let i = 0; i < 60; i += 1) {
+    if (!alive(pid)) { stopped = true; break }
+    await new Promise((r) => setTimeout(r, 100))
+  }
+  assert(stopped, `bridge pid ${pid} still alive`)
+  return `pid ${pid} reaped`
+})
+
+await new Promise((resolve) => socksServer.close(resolve))
+await fsp.rm(root, { recursive: true, force: true }).catch(() => undefined)
+
+const failed = results.filter((r) => !r.ok)
+if (json) {
+  console.log(JSON.stringify({ ok: failed.length === 0, checks: results }, null, 2))
+} else {
+  console.log('')
+  console.log(failed.length === 0 ? 'EGRESS BRIDGE: PASS' : `EGRESS BRIDGE: FAIL (${failed.length})`)
+}
+process.exit(failed.length === 0 ? 0 : 1)

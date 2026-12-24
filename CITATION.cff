@@ -1,0 +1,23 @@
+cff-version: 1.2.0
+message: "If you use Open Ghost in your work, please cite it as below."
+type: software
+title: "Open Ghost"
+version: "2027.2.21.21-v2-beta"
+date-released: 2026-12-21
+license: MIT
+authors:
+  - name: "RetxMoodz"
+    website: "https://github.com/RetxMoodz"
+repository-code: "https://github.com/RetxMoodz/open-ghost"
+url: "https://github.com/RetxMoodz/open-ghost"
+abstract: >-
+  Open Ghost is a Windows desktop coding workspace built on Electron and the
+  OpenCode engine. It adds automatic usage-limit reset through Cloudflare WARP
+  rotation, local limit-record cleanup, chat resume, Auto JB, and a custom
+  Open Ghost interface.
+keywords:
+  - electron
+  - desktop-app
+  - opencode
+  - windows
+  - ai-coding

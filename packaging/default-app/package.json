@@ -1,0 +1,9 @@
+{
+  "name": "openghost-default-app",
+  "productName": "OpenGhost",
+  "version": "1.0.0",
+  "description": "Launches the OpenGhost tree when the Electron runtime is started without an app path",
+  "main": "index.js",
+  "private": true,
+  "license": "MIT"
+}

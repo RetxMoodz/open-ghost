@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>ai.openghost.desktop</id>
+
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+
+  <name>OpenGhost</name>
+  <summary>Desktop coding workspace</summary>
+
+  <description>
+    <p>
+      OpenGhost is a desktop coding workspace built on Electron and the
+      OpenCode engine.
+    </p>
+  </description>
+
+  <launchable type="desktop-id">ai.openghost.desktop</launchable>
+
+  <url type="homepage">https://github.com/RetxMoodz/open-ghost</url>
+  <url type="bugtracker">https://github.com/RetxMoodz/open-ghost/issues</url>
+
+  <developer id="io.github.retxmoodz">
+    <name>RetxMoodz</name>
+  </developer>
+
+  <content_rating type="oars-1.1" />
+</component>

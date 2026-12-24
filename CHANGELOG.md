@@ -1,0 +1,54 @@
+﻿# Changelog
+
+All notable changes to Open Ghost are documented here. Release files follow
+the version in `app/VERSION`.
+
+## [2027.2.21.21-v2-beta] - 2026-12-21
+
+### Added
+
+- Windows x64 desktop workspace on Electron 44.9.1 and the OpenCode engine,
+  with terminal/PTY, sessions, document previews and updater support.
+- Always-on limit reset engine (`src/desktop/out/main/open-ghost-engine.js`):
+  Cloudflare WARP identity rotation in WireGuard tunnel mode, IPv6 egress lane
+  proxy (`127.0.0.1:31987`, fallbacks `31988`, `31989`), local limit-record and
+  blocked-message cleanup, resume queue with automatic chat continue,
+  app auto-restart, `service.json` mirror, leak-guard firewall rule, autostart
+  entry and legacy task retirement.
+- Renderer toolbar (`src/desktop/out/renderer/infinite-toolbar.js`) with
+  Reset limit, Auto-rotate and Auto JB controls, log and UI limit detection,
+  editable Auto JB instructions, OPEN GHOST X-tile hero banner and the
+  `dev · ret` footer credit.
+- Egress bridge (`packaging/egress-bridge.mjs`) answering
+  `/_openghostapp/egress*` and `/_openghostapp/usage*`, translating other
+  `/_openghostapp/*` requests to the engine wire prefix, proxying SSE, keeping
+  a per-state lock file, and enforcing optional local usage budgets.
+- Read-only WARP handling in the bridge: status and version queries only;
+  rotation and WARP mutation requests are refused and owned by the reset
+  engine.
+- Stock-engine service shim (`packaging/stock-engine-service.js`) for CLI
+  builds that do not implement `serve --service`.
+- Native Win32 launcher (`launcher/windows/openghost.c`), Inno Setup installer,
+  portable zip and `SHA256SUMS.txt`.
+- Linux build, verify, packaging and installer scripts with desktop entry and
+  AppStream metadata.
+- GitHub Actions workflows for Windows source checks and Linux build/package.
+
+### Fixed
+
+- Electron 44 default app resolved explicit app paths, preventing the launcher
+  handoff from looping: `packaging/default-app/index.js` keeps the stock
+  Electron CLI contract and only hands off when no app target is given.
+- Egress requests failed with `HTTP 404` when renderer routes used a stale
+  prefix; the renderer now calls `/_openghostapp/*` only, with origin retry.
+- Rotation responses with missing `result` or `capabilities` no longer throw
+  in renderer guards.
+- Bridge startup no longer forks Electron processes when `ELECTRON_RUN_AS_NODE`
+  is ignored; it runs in `resources/bridge-app/` with a `bridge.json` lock.
+
+### Removed
+
+- Startup license gate, license IPC handler registration and version-locked
+  `2027.x` branches are disabled in the desktop bundle; the licensing class
+  remains only as unreachable dead code.
+- Unused repository media assets and upstream-branded leftovers.

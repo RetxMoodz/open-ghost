@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>ai.openghost.desktop</id>
+
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+
+  <name>OpenGhost</name>
+  <summary>Desktop coding workspace with automatic limit reset</summary>
+
+  <description>
+    <p>
+      OpenGhost is a desktop coding workspace built on Electron and the
+      OpenCode engine. It bundles a terminal, document previews, an Open Ghost
+      interface and automatic recovery from usage limits on Windows.
+    </p>
+  </description>
+
+  <launchable type="desktop-id">ai.openghost.desktop</launchable>
+
+  <url type="homepage">https://github.com/RetxMoodz/open-ghost</url>
+  <url type="bugtracker">https://github.com/RetxMoodz/open-ghost/issues</url>
+
+  <developer id="io.github.retxmoodz">
+    <name>RetxMoodz</name>
+  </developer>
+
+  <categories>
+    <category>Development</category>
+    <category>IDE</category>
+  </categories>
+
+  <content_rating type="oars-1.1" />
+
+  <releases>
+    <release version="2027.2.21.21-v2-beta" date="2026-12-21" type="stable">
+      <description>
+        <p>OpenGhost desktop workspace.</p>
+      </description>
+    </release>
+  </releases>
+</component>

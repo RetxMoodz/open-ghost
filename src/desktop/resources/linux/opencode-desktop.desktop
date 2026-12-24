@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=OpenGhost
+Comment=Desktop coding workspace
+Exec=/opt/openghost/openghost %U
+Icon=ai.openghost.desktop
+Terminal=false
+Type=Application
+StartupWMClass=openghost-electron
+Categories=Development;IDE;
