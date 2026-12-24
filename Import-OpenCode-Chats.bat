@@ -9,36 +9,10 @@ echo ============================================================
 echo.
 echo This copies chats and messages from OpenCode into Open Ghost.
 echo It works completely offline and never touches the network.
+echo Keep OpenCode and Open Ghost open. After the import, press Ctrl+R
+echo in Open Ghost (or restart it) to see the imported chats.
 echo.
 
-if /I "%OG_IMPORT_ALLOW_RUNNING%"=="1" goto apps_ok
-
-:check_apps
-set "RUNNING="
-powershell -NoProfile -Command "if (Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^(OpenCode|openghost|opencode-cli)\.exe$' -or ($_.Name -eq 'electron.exe' -and $_.ExecutablePath -match 'OpenGhost') }) { exit 0 } else { exit 1 }" >nul 2>nul
-if errorlevel 1 goto apps_ok
-
-echo OpenCode or Open Ghost is still running.
-echo Close both apps first so their databases are not in use.
-echo.
-choice /C YN /N /M "Close OpenCode and Open Ghost now? [Y/N] "
-if errorlevel 2 goto cancelled
-if errorlevel 1 goto close_apps
-
-:close_apps
-echo Closing OpenCode and Open Ghost...
-powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^(OpenCode|openghost|opencode-cli)\.exe$' -or ($_.Name -eq 'electron.exe' -and $_.ExecutablePath -match 'OpenGhost') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>nul
-timeout /t 2 /nobreak >nul
-powershell -NoProfile -Command "if (Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^(OpenCode|openghost|opencode-cli)\.exe$' -or ($_.Name -eq 'electron.exe' -and $_.ExecutablePath -match 'OpenGhost') }) { exit 0 } else { exit 1 }" >nul 2>nul
-if not errorlevel 1 (
-  echo.
-  echo Could not close every app process. Close them manually and run this again.
-  echo.
-  pause
-  exit /b 1
-)
-
-:apps_ok
 echo [1/4] Extracting importer...
 set "OG_SELF=%~f0"
 set "OG_JS=%TEMP%\openghost-import-%RANDOM%.js"

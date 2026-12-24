@@ -95,9 +95,10 @@ it makes no network requests.
   folder. Skills in `skills\`, `agents\`, `plugins\`, `mcp\`, `memory\`,
   `opencode.json` and `AGENTS.md` are already used by both apps through that
   shared config; the importer reports what it finds there.
-- Asks before closing OpenCode / Open Ghost, then verifies every session and
-  message was imported. If Node.js 22.5+ is unavailable, it uses Open Ghost's
-  bundled Electron runtime as the offline JavaScript engine.
+- Runs offline with OpenCode and Open Ghost open, using SQLite's WAL-safe
+  snapshot and backup; press Ctrl+R in Open Ghost (or restart it) after the
+  import to see the imported chats. If Node.js 22.5+ is unavailable, it uses
+  Open Ghost's bundled Electron runtime as the offline JavaScript engine.
 
 ## Troubleshooting
 

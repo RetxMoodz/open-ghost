@@ -40,6 +40,9 @@ the version in `app/VERSION`.
 
 ### Fixed
 
+- Windows pinned-taskbar icon now shows the Open Ghost ghost instead of
+  Electron's generic `AC` icon. `scripts/set-electron-icon.ps1` rewrites
+  `electron.exe` icon resources and the build runs it before packaging.
 - Electron 44 default app resolved explicit app paths, preventing the launcher
   handoff from looping: `packaging/default-app/index.js` keeps the stock
   Electron CLI contract and only hands off when no app target is given.
