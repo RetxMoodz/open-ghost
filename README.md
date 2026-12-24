@@ -26,7 +26,7 @@ launch. Compare the file's SHA-256 with `SHA256SUMS.txt` before running it.
 - A model provider account or API key, configured in the app.
 - **Cloudflare WARP for automatic limit reset.** The WARP desktop client is not
   bundled with Open Ghost. Install it from
-  [Cloudflare](https://www.cloudflare.com/products/warp/), launch it once and
+  [Cloudflare's WARP download page](https://one.one.one.one/), launch it once and
   connect it. Without WARP the workspace still opens and runs normally, but
   **Reset limit** and **Auto-rotate** cannot change the network identity.
 
@@ -203,7 +203,7 @@ covers the stock-engine service shim.
 - [WireProxy](https://github.com/windtf/wireproxy) - userspace WireGuard proxy (ISC)
 - [curl-impersonate](https://github.com/lexiforest/curl-impersonate) - TLS-fingerprint-preserving HTTP client (MIT)
 - [Bun](https://github.com/oven-sh/bun) - runtime compiled into the engine binaries (MIT)
-- [Cloudflare WARP](https://www.cloudflare.com/products/warp/) - external WARP client requirement, not bundled
+- [Cloudflare WARP](https://one.one.one.one/) - external WARP client requirement, not bundled
 
 The full component, dependency and license list is in
 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). Open Ghost is an independent
