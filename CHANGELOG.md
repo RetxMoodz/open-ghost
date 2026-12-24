@@ -33,6 +33,10 @@ the version in `app/VERSION`.
 - Linux build, verify, packaging and installer scripts with desktop entry and
   AppStream metadata.
 - GitHub Actions workflows for Windows source checks and Linux build/package.
+- Offline single-file `Import-OpenCode-Chats.bat`: merges OpenCode projects,
+  sessions and messages into Open Ghost's database with a backup and
+  verification pass, and reports the shared skills/config folder. Works with
+  Node.js 22.5+ or Open Ghost's bundled Electron runtime; no network access.
 
 ### Fixed
 

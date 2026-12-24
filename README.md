@@ -78,6 +78,27 @@ portable archive.
    extracted folder for the portable build. User data is kept separately under
    `%APPDATA%`; remove that folder as well if you want a clean wipe.
 
+## Import OpenCode chats, skills and config
+
+Download [`Import-OpenCode-Chats.bat`](Import-OpenCode-Chats.bat) from this
+repository and double-click it. It is a single-file, offline Windows importer;
+it makes no network requests.
+
+- Copies all OpenCode chats, projects and messages from
+  `%USERPROFILE%\.local\share\opencode\opencode.db` into Open Ghost's
+  `opencode-local.db`.
+- Keeps Open Ghost's existing sessions and is safe to run again; only missing
+  records are inserted.
+- Backs up the Open Ghost database first under
+  `%USERPROFILE%\.local\share\opencode\db-backup-import-<timestamp>`.
+- OpenCode and Open Ghost share the same `%USERPROFILE%\.config\opencode`
+  folder. Skills in `skills\`, `agents\`, `plugins\`, `mcp\`, `memory\`,
+  `opencode.json` and `AGENTS.md` are already used by both apps through that
+  shared config; the importer reports what it finds there.
+- Asks before closing OpenCode / Open Ghost, then verifies every session and
+  message was imported. If Node.js 22.5+ is unavailable, it uses Open Ghost's
+  bundled Electron runtime as the offline JavaScript engine.
+
 ## Troubleshooting
 
 | Symptom | Solution |
