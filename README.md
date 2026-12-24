@@ -19,6 +19,20 @@ Builds are attached to
 The binaries are unsigned, so SmartScreen may show a publisher prompt on first
 launch. Compare the file's SHA-256 with `SHA256SUMS.txt` before running it.
 
+## Requirements
+
+- Windows 10 or Windows 11, x64.
+- An internet connection for model requests and updates.
+- A model provider account or API key, configured in the app.
+- **Cloudflare WARP for automatic limit reset.** The WARP desktop client is not
+  bundled with Open Ghost. Install it from
+  [Cloudflare](https://www.cloudflare.com/products/warp/), launch it once and
+  connect it. Without WARP the workspace still opens and runs normally, but
+  **Reset limit** and **Auto-rotate** cannot change the network identity.
+
+No Node.js or separate runtime is needed for the released installer or
+portable archive.
+
 ## Features
 
 - **Automatic limit reset** - on a usage limit, rotate the Cloudflare WARP
@@ -36,6 +50,90 @@ launch. Compare the file's SHA-256 with `SHA256SUMS.txt` before running it.
 - **Interface** - OPEN GHOST X-tile hero, Reset limit / Auto-rotate / Auto JB
   toolbar, footer credit (`dev · ret`, version, Appearance), and Open Ghost
   icons and title.
+
+## Usage after installing
+
+1. **Set up Cloudflare WARP first.** Install the Cloudflare WARP desktop
+   client, open it, and connect. Leave it connected while using Open Ghost.
+   Open Ghost switches WARP to WireGuard tunnel mode itself; do not set WARP
+   to local proxy mode.
+2. **Start Open Ghost.** Run the Start Menu / Desktop shortcut from the
+   installer, or extract the portable zip and run `openghost.exe` inside the
+   extracted folder. Keep the folder layout intact.
+3. **Allow the one-time firewall prompt.** On the first reset, Windows asks for
+   administrator consent to add the outbound leak-guard rule
+   (`OpenGhost-LeakGuard-CLI`) for the CLI. Approve it once so CLI traffic is
+   forced through the egress lane.
+4. **Open a project and model.** Choose or open your workspace folder, select
+   a model/provider in the app, and add your API key in settings. Start a
+   session and prompt normally.
+5. **Use the toolbar when needed.** `Reset limit` runs a reset on demand;
+   `Auto-rotate` (on by default) triggers resets automatically when a usage
+   limit notice appears; `Auto JB` toggles the workspace instruction override.
+6. **Let Auto-rotate handle limits.** When a limit is hit, Open Ghost rotates
+   WARP, clears the local limit records, restarts the app, and resumes the
+   affected chats. You can keep working after the restart. To stop automatic
+   resets, click `Auto-rotate` in the toolbar.
+7. **Uninstall.** Use Windows Settings > Apps for the installer, or delete the
+   extracted folder for the portable build. User data is kept separately under
+   `%APPDATA%`; remove that folder as well if you want a clean wipe.
+
+## Troubleshooting
+
+| Symptom | Solution |
+| --- | --- |
+| `warp-cli.exe not found` or Reset limit fails immediately | Install Cloudflare WARP, launch it once and wait for it to connect. If it is installed in a custom folder, add `warp-cli.exe` to `PATH`. Then press **Reset limit** again. |
+| `Rotation failed`, `ip_unchanged` or the IP did not change | Make sure WARP shows **Connected**. Press **Reset limit** again; Auto-rotate retries failed rotations after 45 seconds (up to two times). If WARP is stuck on `Connecting...` or `CF_HAPPY_EYEBALLS_MITM_FAILURE`, press **Reset limit** once more, or in a source checkout run `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\rotate-ip.ps1 -Method fix-warp`. |
+| Auto-rotate does not start a reset | Check that **Auto-rotate** is enabled in the toolbar. Press **Reset limit** once to confirm WARP rotation works, then restart the app. |
+| Windows SmartScreen says "Unknown publisher" | Release binaries are unsigned. Compare the file SHA-256 with `SHA256SUMS.txt` from the same release, then choose **More info > Run anyway**. |
+| App opens to a license or activation screen | That is an old build. Uninstall it and install the current release. |
+| App does not open, closes immediately or shows a blank window | Extract the whole zip first and run `openghost.exe` from the extracted folder, not `electron.exe`. Close any existing Open Ghost window and relaunch. If it still fails, see [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md). |
+| `Egress rotation failed`, `HTTP 404` or `Loading egress state...` | Reinstall the current release, or in a source checkout rebuild with `scripts\build.ps1` so the egress bridge is present. |
+| Lots of background `opencode-cli` or `electron` processes | Close old instances and relaunch. Current builds serialize the bridge per state file with `bridge.json`. If processes remain, end leftover `opencode-cli.exe` / `electron.exe` processes and start Open Ghost again. |
+| No model response | Check your provider/model and API key in settings, and confirm the internet connection works. WARP is only required for limit reset and rotation. |
+| Windows UAC prompt for `OpenGhost-LeakGuard-CLI` | Approve it once. If you cancel, press **Reset limit** again to retry. |
+| Forgot to enable Auto-rotate | Click **Auto-rotate** in the toolbar. The setting is saved for the next launch. |
+
+More detail: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) and
+[docs/IP-ROTATION.md](docs/IP-ROTATION.md).
+
+## FAQ
+
+**Do I really need Cloudflare WARP?**
+Yes, for automatic limit reset and WARP rotation. Open Ghost will open and run
+sessions without it, but it cannot rotate the network identity until WARP is
+installed, connected and recognized. WARP is not bundled; install the
+Cloudflare WARP client separately.
+
+**Do I need a license key or activation?**
+No. Open Ghost is MIT licensed and has no key, activation screen, trial timer
+or license server.
+
+**Which download should I use?**
+Use `openghost-setup.exe` for Start-menu shortcuts and an uninstaller, or the
+portable zip to run from any folder. Both contain the complete runtime.
+
+**Do I need Node.js or an API key?**
+No Node.js is needed for the release builds. You do need your own model
+provider account or API key, configured in the app.
+
+**How do I turn Auto-rotate off or use Auto JB?**
+Click the matching button in the toolbar. Auto-rotate controls automatic
+resets. Auto JB replaces the workspace `AGENTS.md` with the editable Open Ghost
+instructions while enabled; turn it off to return to your workspace file.
+
+**Where are my settings and chats?**
+They stay in the local Electron user-data folder under `%APPDATA%` (with CLI
+state under `~/.config/opencode`). Nothing is sent to a license server.
+
+**Does it work on Linux or macOS?**
+Linux can be built from source; see
+[docs/BUILDING-LINUX.md](docs/BUILDING-LINUX.md). The automatic reset engine is
+Windows-only, and there is no macOS build.
+
+**Where do I report a bug or security issue?**
+Open a GitHub issue for normal bugs. Report vulnerabilities privately through
+GitHub Security Advisories; see [SECURITY.md](SECURITY.md).
 
 ## Layout
 
@@ -105,6 +203,7 @@ covers the stock-engine service shim.
 - [WireProxy](https://github.com/windtf/wireproxy) - userspace WireGuard proxy (ISC)
 - [curl-impersonate](https://github.com/lexiforest/curl-impersonate) - TLS-fingerprint-preserving HTTP client (MIT)
 - [Bun](https://github.com/oven-sh/bun) - runtime compiled into the engine binaries (MIT)
+- [Cloudflare WARP](https://www.cloudflare.com/products/warp/) - external WARP client requirement, not bundled
 
 The full component, dependency and license list is in
 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). Open Ghost is an independent

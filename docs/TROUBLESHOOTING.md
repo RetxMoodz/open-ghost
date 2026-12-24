@@ -4,6 +4,8 @@
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
+| `warp-cli.exe not found` or Reset limit fails immediately | Cloudflare WARP is not installed or `warp-cli.exe` is not on `PATH` | Install the Cloudflare WARP desktop client, launch it once and connect it, then press **Reset limit** again. |
+| `Rotation failed` / `ip_unchanged` | WARP disconnected or the network blocked a fresh registration | Confirm WARP shows `Connected`, then press **Reset limit** again. Auto-rotate retries failed rotations after 45 seconds, up to two times. |
 | Window titled `Error` appears on launch, then closes | Main bundle failed to load (syntax error or missing chunk) | Run `node scripts\apply-openghost-patch.mjs src\desktop --check`; rebuild with `scripts\build.ps1` |
 | App opens to a license/activation screen | Running an old build, not the Open Ghost runtime | Launch `app\openghost.exe` from this repository or reinstall the current release |
 | Second launch immediately exits | Another instance holds the single-instance lock | Bring the existing window forward or close it first |

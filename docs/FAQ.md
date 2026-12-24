@@ -31,6 +31,14 @@ No. Electron, the engine and runtime dependencies ship inside the runtime
 tree. Cloudflare WARP is not bundled: install the Cloudflare WARP client if you
 want automatic limit reset and WARP rotation.
 
+## Do I need Cloudflare WARP?
+
+Yes, for automatic limit reset and WARP rotation. The WARP desktop client is
+not bundled. Install it from Cloudflare, launch it once and connect it, then
+leave it connected while using Open Ghost. Without WARP the workspace still
+opens and runs sessions, but **Reset limit** and **Auto-rotate** cannot change
+the network identity.
+
 ## How does automatic limit reset work?
 
 When Auto-rotate is enabled, the app watches its log and UI for the usage-limit
