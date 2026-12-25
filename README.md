@@ -88,7 +88,9 @@ it makes no network requests.
   `%USERPROFILE%\.local\share\opencode\opencode.db` into Open Ghost's
   `opencode-local.db`.
 - Keeps Open Ghost's existing sessions and is safe to run again; only missing
-  records are inserted.
+  records are inserted. It also syncs each session's `event_sequence` counter
+  past the imported messages, so continuing an imported chat never reuses a
+  sequence number and fails with `Failed query: insert into "session_message"`.
 - Backs up the Open Ghost database first under
   `%USERPROFILE%\.local\share\opencode\db-backup-import-<timestamp>`.
 - OpenCode and Open Ghost share the same `%USERPROFILE%\.config\opencode`

@@ -287,6 +287,7 @@ function main() {
       "session_v2",
       "session_message",
       "session_part",
+      "event_sequence",
       "instruction_entry",
       "instruction_state",
       "blob_ref",
@@ -296,6 +297,20 @@ function main() {
     db.exec("BEGIN IMMEDIATE;");
     try {
       for (const table of tables) inserted[table] = copyTable(table);
+      if (columns("main", "event_sequence").length && columns("main", "session_message").length) {
+        db.exec(
+          "INSERT INTO main.event_sequence (aggregate_id, seq) " +
+          "SELECT m.session_id, MAX(m.seq) FROM main.session_message m " +
+          "WHERE NOT EXISTS (SELECT 1 FROM main.event_sequence e WHERE e.aggregate_id = m.session_id) " +
+          "GROUP BY m.session_id"
+        );
+        db.exec(
+          "UPDATE main.event_sequence SET seq = (" +
+          "SELECT MAX(m.seq) FROM main.session_message m WHERE m.session_id = event_sequence.aggregate_id" +
+          ") WHERE EXISTS (SELECT 1 FROM main.session_message m WHERE m.session_id = event_sequence.aggregate_id) " +
+          "AND seq < (SELECT MAX(m.seq) FROM main.session_message m WHERE m.session_id = event_sequence.aggregate_id)"
+        );
+      }
       db.exec("COMMIT;");
     } catch (e) {
       try { db.exec("ROLLBACK;"); } catch (ignore) {}
