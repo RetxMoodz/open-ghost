@@ -40,6 +40,13 @@ the version in `app/VERSION`.
 
 ### Fixed
 
+- Fresh installs no longer fail with `ECONNREFUSED` / `127.0.0.1:31987`
+  retries when `~/.config/opencode/service.json` carries a stale loopback
+  proxy from an earlier run. The reset engine now starts its loopback egress
+  proxy before the background service spawns, keeps it alive in WARP Local
+  proxy mode (port 40000), tunnel mode and direct fallback, routes rotation
+  traces through the same lane, preserves the user's WARP mode, and removes
+  its own live `service.json` proxy entry on exit.
 - Windows pinned-taskbar icon now shows the Open Ghost ghost instead of
   Electron's generic `AC` icon. `scripts/set-electron-icon.ps1` rewrites
   `electron.exe` icon resources and the build runs it before packaging.

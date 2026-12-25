@@ -114,7 +114,8 @@ it makes no network requests.
 | App does not open, closes immediately or shows a blank window | Extract the whole zip first and run `openghost.exe` from the extracted folder, not `electron.exe`. Close any existing Open Ghost window and relaunch. If it still fails, see [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md). |
 | `Egress rotation failed`, `HTTP 404` or `Loading egress state...` | Reinstall the current release, or in a source checkout rebuild with `scripts\build.ps1` so the egress bridge is present. |
 | Lots of background `opencode-cli` or `electron` processes | Close old instances and relaunch. Current builds serialize the bridge per state file with `bridge.json`. If processes remain, end leftover `opencode-cli.exe` / `electron.exe` processes and start Open Ghost again. |
-| No model response | Check your provider/model and API key in settings, and confirm the internet connection works. WARP is only required for limit reset and rotation. |
+| `ECONNREFUSED` / `127.0.0.1:31987` errors after install or WARP mode change | Update to the current build, keep Cloudflare WARP connected, then restart Open Ghost. The reset engine starts its proxy in both tunnel and Local proxy modes and cleans stale `service.json` proxy ports on exit. |
+| No model response | Check your provider/model and API key in settings, and confirm the internet connection works. WARP is only required for limit reset and rotation; Local proxy mode is supported. |
 | Windows UAC prompt for `OpenGhost-LeakGuard-CLI` | Approve it once. If you cancel, press **Reset limit** again to retry. |
 | Forgot to enable Auto-rotate | Click **Auto-rotate** in the toolbar. The setting is saved for the next launch. |
 

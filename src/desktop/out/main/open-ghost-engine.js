@@ -16,6 +16,8 @@ import * as _ouiOs from "node:os";
 import * as _ouiHttp from "node:http";
 import * as _ouiNet from "node:net";
 import * as _ouiDns from "node:dns";
+import * as _ouiTls from "node:tls";
+import * as _ouiHttps from "node:https";
 
 // ============================================================
 // OpenCode Infinite — integrated WARP rotation engine
@@ -102,43 +104,155 @@ function _ouiWarpV6(force) {
 }
 let _ouiProxySrv = null;
 let _ouiProxyPort = 0;
+let _ouiAppliedProxyUrl = "";
+let _ouiOrigProxyEnv = null;
+let _ouiWarpProxyMode = false;
+let _ouiWarpProxyPort = 40000;
+let _ouiWarpRouteAt = 0;
+let _ouiExitCleaned = false;
+const _OUI_PROXY_KEYS = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"];
+const _OUI_LEGACY_PORTS = new Set([31987, 31988, 31989]);
 function _ouiProxyUrl() { return "http://127.0.0.1:" + _ouiProxyPort; }
+function _ouiLoopbackProxyPort(value) {
+  const m = /^(?:https?|socks5h?|socks4a?):\/\/(?:127\.0\.0\.1|localhost|\[::1\]):(\d+)\/?$/i.exec(String(value || "").trim());
+  if (!m) return 0;
+  const n = Number(m[1]);
+  return n > 0 && n < 65536 ? n : 0;
+}
+function _ouiScrubInheritedProxyEnv() {
+  for (const k of _OUI_PROXY_KEYS) {
+    const v = process.env[k];
+    const p = v ? _ouiLoopbackProxyPort(v) : 0;
+    if (p && _OUI_LEGACY_PORTS.has(p)) { try { delete process.env[k]; } catch {} }
+  }
+}
+function _ouiCaptureProxyEnv() {
+  if (_ouiOrigProxyEnv) return;
+  _ouiOrigProxyEnv = {};
+  for (const k of _OUI_PROXY_KEYS) _ouiOrigProxyEnv[k] = process.env[k];
+}
+function _ouiEnsureNoProxy(value) {
+  const entries = String(value || "").split(",").map((s) => s.trim()).filter(Boolean);
+  for (const host of ["127.0.0.1", "localhost", "::1"]) {
+    if (!entries.some((e) => e.toLowerCase() === host)) entries.push(host);
+  }
+  return entries.join(",");
+}
 function _ouiApplyProxyEnv() {
   if (!_ouiProxyPort) return false;
+  _ouiCaptureProxyEnv();
   const url = _ouiProxyUrl();
-  for (const k of ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]) {
-    process.env[k] = url;
-  }
-  process.env.NO_PROXY = "127.0.0.1,localhost,::1";
-  process.env.no_proxy = process.env.NO_PROXY;
+  for (const k of _OUI_PROXY_KEYS) process.env[k] = url;
+  process.env.NO_PROXY = _ouiEnsureNoProxy(process.env.NO_PROXY);
+  process.env.no_proxy = _ouiEnsureNoProxy(process.env.no_proxy || process.env.NO_PROXY);
+  _ouiAppliedProxyUrl = url;
   return true;
 }
 function _ouiClearProxyEnv() {
-  for (const k of ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]) {
-    if (process.env[k] && String(process.env[k]).includes("127.0.0.1:" + _ouiProxyPort)) delete process.env[k];
+  const url = _ouiAppliedProxyUrl;
+  if (!url) return;
+  for (const k of _OUI_PROXY_KEYS) {
+    if (process.env[k] !== url) continue;
+    const orig = _ouiOrigProxyEnv ? _ouiOrigProxyEnv[k] : undefined;
+    const origPort = orig ? _ouiLoopbackProxyPort(orig) : 0;
+    if (orig && !(origPort && _OUI_LEGACY_PORTS.has(origPort))) process.env[k] = orig;
+    else { try { delete process.env[k]; } catch {} }
   }
+  _ouiAppliedProxyUrl = "";
 }
-function _ouiDial(host, port, attempt) {
+function _ouiRefreshWarpRoute(force) {
+  const now = Date.now();
+  if (!force && _ouiWarpRouteAt && now - _ouiWarpRouteAt < 10000) return;
+  _ouiWarpRouteAt = now;
+  try {
+    const bin = _ouiWarpCli();
+    if (!bin) { _ouiWarpProxyMode = false; return; }
+    let txt = "";
+    try { txt = _execSync(`"${bin}" --accept-tos settings`, { encoding: "utf8", timeout: 8000, windowsHide: true }); } catch { return; }
+    const m = /Mode:\s*([^\r\n]+)/i.exec(txt);
+    if (m && /proxy/i.test(m[1])) {
+      _ouiWarpProxyMode = true;
+      const pm = /port\s+(\d+)/i.exec(m[1]);
+      const p = pm ? Number(pm[1]) : 0;
+      if (p > 0 && p < 65536) _ouiWarpProxyPort = p;
+    } else {
+      _ouiWarpProxyMode = false;
+    }
+  } catch {}
+}
+function _ouiConnectTcp(opts, timeoutMs = 10000) {
   return new Promise((resolve, reject) => {
-    const v6 = _ouiWarpV6(attempt > 0);
-    const go = (addr, family) => {
-      const opts = { host: addr, port, noDelay: true };
-      if (v6 && family === 6) { opts.localAddress = v6; opts.family = 6; }
-      const sock = _ouiNet.connect(opts);
-      sock.setNoDelay(true);
-      sock.setKeepAlive(true, 30000);
-      sock.once("connect", () => resolve(sock));
-      sock.once("error", (err) => { try { sock.destroy(); } catch {}; reject(err); });
+    const sock = _ouiNet.connect(opts);
+    let done = false;
+    const fail = (err) => { if (done) return; done = true; try { sock.destroy(); } catch {}; reject(err); };
+    const ok = () => { if (done) return; done = true; sock.setTimeout(0); resolve(sock); };
+    sock.setNoDelay(true);
+    sock.setKeepAlive(true, 30000);
+    sock.setTimeout(timeoutMs, () => fail(new Error("connect timeout")));
+    sock.once("connect", ok);
+    sock.once("error", fail);
+  });
+}
+function _ouiDialViaHttpProxy(proxyPort, host, port, timeoutMs = 6000) {
+  return new Promise((resolve, reject) => {
+    const sock = _ouiNet.connect({ host: "127.0.0.1", port: proxyPort });
+    let done = false;
+    let buf = "";
+    const fail = (err) => {
+      if (done) return; done = true; clearTimeout(timer);
+      try { sock.destroy(); } catch {}
+      reject(err);
     };
-    _ouiDns.lookup(host, { family: 6 }, (err, addr) => {
-      if (!err && addr) go(addr, 6);
-      else go(host, 0);
+    const timer = setTimeout(() => fail(new Error("proxy connect timeout")), timeoutMs);
+    sock.once("connect", () => {
+      try {
+        sock.write(`CONNECT ${host}:${port} HTTP/1.1\r\nHost: ${host}:${port}\r\nProxy-Connection: Keep-Alive\r\n\r\n`);
+      } catch (e) { fail(e); }
+    });
+    sock.once("error", fail);
+    sock.once("close", () => { if (!done) fail(new Error("proxy closed")); });
+    sock.on("data", (chunk) => {
+      if (done) return;
+      buf += chunk.toString("latin1");
+      if (buf.length > 16384) { fail(new Error("proxy response too large")); return; }
+      const idx = buf.indexOf("\r\n\r\n");
+      if (idx < 0) return;
+      clearTimeout(timer);
+      if (!/^HTTP\/1\.[01]\s+200\b/.test(buf.slice(0, idx))) { fail(new Error("proxy CONNECT rejected: " + buf.slice(0, 80))); return; }
+      done = true;
+      sock.removeAllListeners("data");
+      sock.removeAllListeners("error");
+      sock.removeAllListeners("close");
+      const extra = buf.slice(idx + 4);
+      if (extra) { try { sock.unshift(Buffer.from(extra, "latin1")); } catch {} }
+      resolve(sock);
     });
   });
 }
-function _ouiStartEgressProxy() {
-  if (_ouiProxySrv) { _ouiApplyProxyEnv(); return _ouiProxyPort; }
-  if (!_ouiWarpV6(true)) return 0;
+function _ouiDial(host, port, attempt) {
+  return (async () => {
+    const v6 = _ouiWarpV6(attempt > 0);
+    if (v6) {
+      try {
+        const addr = await new Promise((resolve) => {
+          _ouiDns.lookup(host, { family: 6 }, (err, a) => resolve(!err && a ? String(a) : ""));
+        });
+        if (addr) {
+          return await _ouiConnectTcp({ host: addr, port, localAddress: v6, family: 6 });
+        }
+      } catch {}
+    }
+    // WARP Local proxy mode: the tunnel is not a system interface, so chain
+    // through the client's loopback proxy port (default 40000).
+    const proxyPort = _ouiWarpProxyPort > 0 && _ouiWarpProxyPort < 65536 ? _ouiWarpProxyPort : 40000;
+    try {
+      return await _ouiDialViaHttpProxy(proxyPort, host, port);
+    } catch {}
+    // Keep the app usable when WARP is disconnected or still connecting.
+    return await _ouiConnectTcp({ host, port });
+  })();
+}
+function _ouiCreateEgressProxy() {
   const srv = _ouiHttp.createServer((req, res) => {
     try { res.writeHead(405); res.end(); } catch {}
   });
@@ -171,24 +285,103 @@ function _ouiStartEgressProxy() {
       } catch { drop(); }
     })();
   });
-  const tryPort = (i) => {
-    const ports = [31987, 31988, 31989, 0];
-    if (i >= ports.length) return;
-    const onError = () => { try { srv.close(); } catch {}; tryPort(i + 1); };
-    srv.once("error", onError);
-    srv.listen(ports[i], "127.0.0.1", () => {
-      srv.removeListener("error", onError);
+  return srv;
+}
+function _ouiStartEgressProxy() {
+  if (_ouiProxySrv) { _ouiApplyProxyEnv(); return _ouiProxyPort; }
+  const ports = [31987, 31988, 31989, 0];
+  const attempt = (i) => {
+    if (i >= ports.length) { _ouiClearProxyEnv(); return; }
+    const srv = _ouiCreateEgressProxy();
+    const onError = () => {
+      try { srv.removeListener("listening", onListening); } catch {}
+      try { srv.close(); } catch {}
+      setTimeout(() => attempt(i + 1), 25);
+    };
+    const onListening = () => {
+      try { srv.removeListener("error", onError); } catch {}
       _ouiProxySrv = srv;
       _ouiProxyPort = srv.address().port;
       _ouiApplyProxyEnv();
-    });
+      try { _ouiServiceJson(); } catch {}
+    };
+    srv.once("error", onError);
+    srv.once("listening", onListening);
+    try { srv.listen(ports[i], "127.0.0.1"); } catch { onError(); }
   };
-  tryPort(0);
+  attempt(0);
   return _ouiProxyPort;
 }
 function _ouiRestartEgressProxy() {
   try { if (!_ouiProxySrv) return; } catch {}
   _ouiApplyProxyEnv();
+}
+function _ouiServiceJsonPath() {
+  return T.join(se(), ".config", "opencode", "service.json");
+}
+function _ouiServiceJson() {
+  try {
+    if (!_ouiProxyPort) return false;
+    const file = _ouiServiceJsonPath();
+    const dir = T.dirname(file);
+    let raw = "";
+    let cfg = {};
+    try {
+      raw = y(file, "utf8");
+      cfg = JSON.parse(raw.replace(/^\uFEFF/, "")) || {};
+    } catch { cfg = {}; }
+    if (typeof cfg !== "object" || cfg === null) cfg = {};
+    const env = cfg.env && typeof cfg.env === "object" ? cfg.env : {};
+    const url = _ouiProxyUrl();
+    for (const k of _OUI_PROXY_KEYS) env[k] = url;
+    env.NO_PROXY = _ouiEnsureNoProxy(env.NO_PROXY);
+    env.no_proxy = _ouiEnsureNoProxy(env.no_proxy || env.NO_PROXY);
+    cfg.env = env;
+    const next = JSON.stringify(cfg, null, 2);
+    if (next !== raw) {
+      oe(dir, { recursive: true });
+      C(file, next, "utf8");
+    }
+    return true;
+  } catch { return false; }
+}
+function _ouiClearServiceJsonForPort(port) {
+  try {
+    if (!port) return;
+    const file = _ouiServiceJsonPath();
+    if (!ae(file)) return;
+    let raw = "";
+    try { raw = y(file, "utf8"); } catch { return; }
+    let cfg;
+    try { cfg = JSON.parse(raw.replace(/^\uFEFF/, "")); } catch { return; }
+    if (!cfg || typeof cfg !== "object" || !cfg.env || typeof cfg.env !== "object") return;
+    const url = "http://127.0.0.1:" + port;
+    let changed = false;
+    for (const k of _OUI_PROXY_KEYS) {
+      const value = String(cfg.env[k] || "").replace(/\/$/, "");
+      const vport = _ouiLoopbackProxyPort(value);
+      if (value === url || (vport && _OUI_LEGACY_PORTS.has(vport))) { delete cfg.env[k]; changed = true; }
+    }
+    if (changed) C(file, JSON.stringify(cfg, null, 2), "utf8");
+  } catch {}
+}
+function _ouiCleanupOnExit() {
+  if (_ouiExitCleaned) return;
+  _ouiExitCleaned = true;
+  try { if (_ouiProxyPort) _ouiClearServiceJsonForPort(_ouiProxyPort); } catch {}
+  try { _ouiClearProxyEnv(); } catch {}
+  try { if (_ouiProxySrv) _ouiProxySrv.close(); } catch {}
+}
+function _ouiInstallExitCleanup() {
+  try {
+    if (g && typeof g.on === "function") {
+      g.on("before-quit", _ouiCleanupOnExit);
+      g.on("will-quit", _ouiCleanupOnExit);
+    }
+  } catch {}
+  try { process.once("exit", _ouiCleanupOnExit); } catch {}
+  try { process.once("SIGINT", () => { _ouiCleanupOnExit(); process.exit(0); }); } catch {}
+  try { process.once("SIGTERM", () => { _ouiCleanupOnExit(); process.exit(0); }); } catch {}
 }
 
 // ---------------------------------------------------------------------------
@@ -330,43 +523,87 @@ function _ouiEnsureWireGuard(bin) {
   }
   return active(_ouiOutput(bin, "settings"));
 }
+function _ouiEnsureWarpMode(bin, proxyMode) {
+  _ouiRefreshWarpRoute(true);
+  if (proxyMode) {
+    // Restore the user's Local proxy selection if a registration reset
+    // reverted the client to its default tunnel mode.
+    if (!_ouiWarpProxyMode) {
+      _ouiRun(bin, "mode proxy", 10000);
+      _ouiRefreshWarpRoute(true);
+    }
+    return;
+  }
+  _ouiEnsureWireGuard(bin);
+}
 function _ouiSleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
+function _ouiParseTrace(txt) {
+  const s = String(txt || "");
+  const ipm = s.match(/^ip=(.+)$/m);
+  if (!ipm) return null;
+  const wm = s.match(/^warp=(.+)$/m);
+  return { ip: ipm[1].trim(), warp: wm ? wm[1].trim().toLowerCase() : "" };
+}
+function _ouiTraceViaDial(url, timeout) {
+  return new Promise((resolve) => {
+    let settled = false;
+    let raw = null;
+    let tls = null;
+    let req = null;
+    let timer = null;
+    const done = (v) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      try { if (req) req.destroy(); } catch {}
+      try { if (tls) tls.destroy(); } catch {}
+      try { if (raw) raw.destroy(); } catch {}
+      resolve(v);
+    };
+    let u;
+    try { u = new URL(url); } catch { done(null); return; }
+    const port = Number(u.port || 443);
+    timer = setTimeout(() => done(null), timeout);
+    _ouiDial(u.hostname, port, 0).then((sock) => {
+      raw = sock;
+      if (settled) { try { raw.destroy(); } catch {}; return; }
+      try {
+        tls = _ouiTls.connect({ socket: raw, servername: u.hostname, rejectUnauthorized: true });
+      } catch { done(null); return; }
+      tls.once("error", () => done(null));
+      try {
+        class _OuiOnceAgent extends _ouiHttps.Agent {
+          constructor(s) { super({ keepAlive: false }); this._sock = s; }
+          createConnection() { return this._sock; }
+        }
+        const agent = new _OuiOnceAgent(tls);
+        req = _ouiHttps.request({
+          host: u.hostname,
+          port,
+          path: (u.pathname || "/") + (u.search || ""),
+          method: "GET",
+          agent,
+          headers: { host: u.hostname, "user-agent": "OpenGhost/1.0", "cache-control": "no-cache", accept: "*/*", connection: "close" },
+        }, (res) => {
+          let body = "";
+          res.setEncoding("utf8");
+          res.on("data", (c) => { body += c; if (body.length > 65536) done(null); });
+          res.on("end", () => done(_ouiParseTrace(body)));
+          res.on("error", () => done(null));
+        });
+      } catch { done(null); return; }
+      req.on("error", () => done(null));
+      req.end();
+    }).catch(() => done(null));
+  });
+}
 async function _ouiEgressTrace(timeout = 6000) {
   const urls = ["https://cloudflare.com/cdn-cgi/trace", "https://1.1.1.1/cdn-cgi/trace"];
-  const parse = (txt) => {
-    const s = String(txt || "");
-    const ipm = s.match(/^ip=(.+)$/m);
-    if (!ipm) return null;
-    const wm = s.match(/^warp=(.+)$/m);
-    return { ip: ipm[1].trim(), warp: wm ? wm[1].trim().toLowerCase() : "" };
-  };
-  if (typeof fetch === "function") {
-    for (const url of urls) {
-      try {
-        const res = await fetch(url, {
-          signal: AbortSignal.timeout(timeout),
-          headers: { "cache-control": "no-cache" },
-        });
-        const parsed = parse(await res.text());
-        if (parsed) return parsed;
-      } catch {}
-    }
-  }
-  let https = null;
-  try { https = await import("node:https"); } catch { return { ip: "", warp: "" }; }
   for (const url of urls) {
-    const result = await new Promise((resolve) => {
-      const req = https.get(url, { timeout, headers: { "cache-control": "no-cache" } }, (r) => {
-        let d = "";
-        r.on("data", (c) => (d += c));
-        r.on("end", () => resolve(parse(d)));
-      });
-      req.on("error", () => resolve(null));
-      req.on("timeout", () => { req.destroy(); resolve(null); });
-    });
-    if (result) return result;
+    const r = await _ouiTraceViaDial(url, timeout);
+    if (r) return r;
   }
   return { ip: "", warp: "" };
 }
@@ -400,6 +637,8 @@ function _ouiRotateWarp() {
 async function _ouiRotateWarpInner() {
   const bin = _ouiWarpCli();
   if (!bin) return { ok: false, error: "warp-cli.exe not found" };
+  _ouiRefreshWarpRoute(true);
+  const proxyMode = _ouiWarpProxyMode;
 
   const state = _ouiReadState();
   state.blacklist = Array.isArray(state.blacklist) ? state.blacklist.filter(Boolean).slice(-200) : [];
@@ -422,7 +661,7 @@ async function _ouiRotateWarpInner() {
         if (/Connected/i.test(status) && !/Disconnected/i.test(status)) break;
       }
     }
-    _ouiEnsureWireGuard(bin);
+    _ouiEnsureWarpMode(bin, proxyMode);
     _ouiRun(bin, "connect", 15000);
 
     // Only traffic that actually leaves through WARP (warp=on) counts. While
@@ -469,7 +708,7 @@ async function _ouiRotateWarpInner() {
       let created = _ouiRun(bin, "registration new", 30000);
       if (!created) created = _ouiRun(bin, "register", 30000);
       if (!created) { await _ouiSleep(1200); continue; }
-      _ouiEnsureWireGuard(bin);
+      _ouiEnsureWarpMode(bin, proxyMode);
       _ouiRun(bin, "connect", 15000);
       for (let i = 0; i < 12; i++) {
         await _ouiSleep(1300);
@@ -480,7 +719,7 @@ async function _ouiRotateWarpInner() {
 
     // Second path: rotate tunnel keys on the current registration, keeping
     // the tunnel connected between attempts.
-    _ouiEnsureWireGuard(bin);
+    _ouiEnsureWarpMode(bin, proxyMode);
     _ouiRun(bin, "connect", 15000);
     for (let attempt = 0; attempt < 2; attempt++) {
       _ouiRun(bin, "tunnel rotate-keys", 15000);
@@ -494,7 +733,7 @@ async function _ouiRotateWarpInner() {
 
     // A failed rotation must leave WARP connected rather than stranding the
     // CLI without a route.
-    _ouiEnsureWireGuard(bin);
+    _ouiEnsureWarpMode(bin, proxyMode);
     _ouiRun(bin, "connect", 15000);
     const after = await _ouiEgressTrace(5000);
     return { ok: false, oldIp, newIp: after.ip || "", error: "ip_unchanged: network identity could not be changed" };
@@ -677,28 +916,6 @@ function _ouiQuotaHit(text) {
   return /FreeUsageLimitError|provider\.free-limit|free-limit|Free usage limit|freeUsageExceeded|Rate limit exceeded|quota[_ ]?exceeded|usage[_ ]?limit/i.test(String(text || ""));
 }
 
-// Mirror the active lane into the CLI service config so anything reading it
-// (the bundled service, the CLI, plugins) inherits the same egress.
-function _ouiServiceJson() {
-  try {
-    if (!_ouiProxyPort) return false;
-    const dir = T.join(se(), ".config", "opencode");
-    const file = T.join(dir, "service.json");
-    let cfg = {};
-    try { cfg = JSON.parse(y(file, "utf8")) || {}; } catch { cfg = {}; }
-    if (typeof cfg !== "object") cfg = {};
-    const env = cfg.env && typeof cfg.env === "object" ? cfg.env : {};
-    const url = "http://127.0.0.1:" + _ouiProxyPort;
-    for (const k of ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]) env[k] = url;
-    env.NO_PROXY = "127.0.0.1,localhost,::1";
-    env.no_proxy = env.NO_PROXY;
-    cfg.env = env;
-    oe(dir, { recursive: true });
-    C(file, JSON.stringify(cfg, null, 2), "utf8");
-    return true;
-  } catch { return false; }
-}
-
 // Outbound kill-switch: the CLI may reach loopback only. Public ranges are
 // blocked at the OS layer, so nothing can slip past the lane.
 function _ouiFirewall() {
@@ -761,34 +978,47 @@ function _ouiRetireLegacy() {
 }
 
 function _ouiRebindProxy() {
+  const oldPort = _ouiProxyPort;
   try { if (_ouiProxySrv) _ouiProxySrv.close(); } catch {}
+  try { _ouiClearProxyEnv(); } catch {}
   _ouiProxySrv = null;
   _ouiProxyPort = 0;
+  if (oldPort) _ouiClearServiceJsonForPort(oldPort);
   return _ouiStartEgressProxy();
 }
 
-// Keep the tunnel up, the lane bound to the current address and the service
-// config in sync. Runs on a slow timer; never throws.
+// Keep the chosen WARP mode up and the live loopback proxy reflected in the
+// CLI service config. Runs on a slow timer; never throws.
 async function _ouiKeeperTick() {
   try {
     if (_ouiLegacyRetired < 3) _ouiRetireLegacy();
-    const v6 = _ouiWarpV6(true);
-    if (!v6) {
-      const bin = _ouiWarpCli();
-      if (bin) { _ouiRun(bin, "mode warp", 10000); _execSync(`"${bin}" --accept-tos connect`, { stdio: "ignore", timeout: 15000, windowsHide: true }); }
+    _ouiRefreshWarpRoute(true);
+    if (!_ouiProxySrv || !_ouiProxyPort) _ouiStartEgressProxy();
+    const bin = _ouiWarpCli();
+    if (_ouiWarpProxyMode) {
+      if (bin) {
+        let status = "";
+        try { status = _execSync(`"${bin}" --accept-tos status`, { encoding: "utf8", timeout: 8000, windowsHide: true }); } catch {}
+        if (!/Connected/i.test(status) || /Disconnected/i.test(status)) _ouiRun(bin, "connect", 15000);
+      }
+      _ouiServiceJson();
       return;
     }
-    if (!_ouiProxySrv || !_ouiProxyPort) {
-      _ouiStartEgressProxy();
+    const v6 = _ouiWarpV6(true);
+    if (!v6) {
+      if (bin) {
+        let status = "";
+        try { status = _execSync(`"${bin}" --accept-tos status`, { encoding: "utf8", timeout: 8000, windowsHide: true }); } catch {}
+        if (!/Connected/i.test(status) || /Disconnected/i.test(status)) {
+          _ouiEnsureWireGuard(bin);
+          _ouiRun(bin, "connect", 15000);
+        }
+      }
       _ouiServiceJson();
       return;
     }
     const st = _ouiReadState();
-    if (st.laneV6 && st.laneV6 !== v6) {
-      _ouiRebindProxy();
-      st.laneV6 = v6;
-      _ouiWriteState(st);
-    } else if (!st.laneV6) {
+    if (st.laneV6 !== v6) {
       st.laneV6 = v6;
       _ouiWriteState(st);
     }
@@ -817,7 +1047,7 @@ async function _ouiRunAutoReset() {
     const r = await _ouiRotateWarp();
     if (r && r.ok) {
       _ouiAutoRetries = 0;
-      _ouiRebindProxy();
+      _ouiRefreshWarpRoute(true);
       _ouiServiceJson();
       executeResetLimit();
       _ouiAutoRestart();
@@ -950,6 +1180,21 @@ function _ouiCliEgressOff() {
   } catch {}
 }
 
+// Start the loopback egress proxy before the shell launches its background
+// service so the first CLI child inherits a live proxy address. The listener
+// does not depend on WARP: it lanes through the tunnel, the Local proxy port,
+// or direct fallback depending on what is actually available.
+if (!process.env.OPENCODE_DESKTOP_TEST_ROOT) {
+  try {
+    _ouiCliEgressOff();
+    _ouiScrubInheritedProxyEnv();
+    _ouiCaptureProxyEnv();
+    _ouiRefreshWarpRoute(true);
+    _ouiStartEgressProxy();
+    _ouiInstallExitCleanup();
+  } catch {}
+}
+
 let _ouiBooted = false;
 export function ogBoot() {
   if (_ouiBooted) return;
@@ -961,17 +1206,21 @@ export function ogBoot() {
     // WARP client, autostart key, firewall or user data.
     return;
   }
-  // The reset engine owns WARP in full-tunnel mode; never leave the client in
-  // proxy mode left over from another build before the IPv6 lane starts.
+  // Respect a user-selected Local proxy mode; otherwise keep the WireGuard
+  // full-tunnel lane used by the original patched build.
   try {
+    _ouiRefreshWarpRoute(true);
     const bin = _ouiWarpCli();
     if (bin) {
-      _ouiRun(bin, "mode warp", 10000);
-      _ouiEnsureWireGuard(bin);
+      if (!_ouiWarpProxyMode) {
+        _ouiRun(bin, "mode warp", 10000);
+        _ouiEnsureWireGuard(bin);
+      }
       _ouiRun(bin, "connect", 15000);
     }
   } catch {}
   _ouiStartEgressProxy();
+  _ouiServiceJson();
   _ouiInstallAll();
   setTimeout(() => {
     _ouiStuckRescue();

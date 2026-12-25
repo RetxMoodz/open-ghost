@@ -204,8 +204,12 @@ if ((Test-Path $engineSrc) -and (Test-Path $engineApp)) {
     $missingEngine = @($engineMarkers | Where-Object { -not $engineText.Contains($_) })
     if ($missingEngine.Count -eq 0) { Pass 'reset engine carries the full reset flow' }
     else { Fail ('reset engine missing: ' + ($missingEngine -join ', ')) }
-    if ($engineText.Contains("'mode', 'proxy'") -or $engineText.Contains("mode proxy")) { Fail 'reset engine switches WARP to local proxy mode' }
-    else { Pass 'reset engine never sets WARP proxy mode' }
+    $proxyMarkers = @('function _ouiEnsureWarpMode', 'function _ouiDialViaHttpProxy', 'function _ouiClearServiceJsonForPort', 'function _ouiServiceJson', 'function _ouiEgressTrace')
+    $missingProxy = @($proxyMarkers | Where-Object { -not $engineText.Contains($_) })
+    if ($missingProxy.Count -eq 0) { Pass 'reset engine supports tunnel, Local proxy and direct fallback egress' }
+    else { Fail ('reset engine egress support missing: ' + ($missingProxy -join ', ')) }
+    if ($engineText.Contains('if (!_ouiWarpProxyMode)') -and $engineText.Contains('_ouiEnsureWarpMode(bin, proxyMode)')) { Pass 'reset engine respects user-selected WARP mode' }
+    else { Fail 'reset engine does not guard WARP mode selection' }
     $eh1 = (Get-FileHash $engineSrc -Algorithm SHA256).Hash
     $eh2 = (Get-FileHash $engineApp -Algorithm SHA256).Hash
     if ($eh1 -eq $eh2) { Pass 'app and src reset engines are identical' }

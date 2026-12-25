@@ -2,8 +2,10 @@
 
 Open Ghost keeps the reset flow in one place: the main-process reset engine
 (`src/desktop/out/main/open-ghost-engine.js`). Cloudflare WARP is the only
-network identity used by that flow and stays in WireGuard tunnel mode. It is
-rotated only when a usage limit is hit or when **Reset limit** is pressed.
+network identity used by that flow. The engine prefers WireGuard tunnel mode
+and also supports the WARP client's Local proxy mode; it never forces proxy
+mode over a tunnel user. It is rotated only when a usage limit is hit or when
+**Reset limit** is pressed.
 
 ## Boot sequence
 
@@ -16,11 +18,12 @@ during `app.whenReady()`. Unless `OPENCODE_DESKTOP_TEST_ROOT` is set, `ogBoot()`
    `opencode:infinite-rotate`, `opencode:infinite-clean`,
    `opencode:infinite-set-auto`, `opencode:restart-app`,
    `opencode:reload-window`, `open-ghost:backend`);
-3. selects WARP full-tunnel mode (`mode warp`), sets the tunnel protocol to
-   WireGuard (`tunnel protocol set WireGuard`, or lowercase `wireguard` on
-   older clients) and connects;
-4. starts the IPv6 egress lane proxy and mirrors it into
-   `~/.config/opencode/service.json`;
+3. keeps the user's WARP mode: in tunnel mode it sets WireGuard
+   (`tunnel protocol set WireGuard`, or lowercase `wireguard` on older
+   clients); in Local proxy mode it leaves the client and proxy port alone;
+   both modes then connect;
+4. starts the loopback egress lane proxy before the background service spawns
+   and mirrors the live port into `~/.config/opencode/service.json`;
 5. installs the outbound leak-guard firewall rule and the autostart entry;
 6. starts the keeper and log-guard timers and schedules the stuck-session
    rescue and resume passes.
@@ -31,11 +34,14 @@ process.
 
 ## WARP rotation (`_ouiRotateWarp`)
 
-The engine never switches WARP to local proxy mode. A rotation:
+The engine never switches WARP to local proxy mode when the user chose a
+tunnel mode; if Local proxy mode was selected, rotation keeps it in that mode.
+A rotation:
 
-1. confirms WARP is in `Connected` state, sets WireGuard tunnel protocol and
-   reconnects;
-2. captures a baseline egress trace that must show `warp=on`;
+1. confirms WARP is in `Connected` state, restores the user's chosen mode and
+   protocol, and reconnects;
+2. captures a baseline egress trace through the active lane that must show
+   `warp=on`;
 3. remembers the current IPv6 `/64` and exit address in the rotation blacklist;
 4. **primary path:** disconnects, runs `registration delete` then
    `registration new` (or `register`), reconnects, and polls the trace until
@@ -48,16 +54,25 @@ The engine never switches WARP to local proxy mode. A rotation:
 Successful rotations record `hops`, `current`, `lastHop` and the previous
 identity in `infinite-state.json` under the app's user-data directory.
 
-## IPv6 egress lane
+## Egress lane
 
 - A loopback HTTP CONNECT proxy listens on `127.0.0.1:31987`, then `31988`,
-  `31989`, then an ephemeral port.
-- Outbound connections are dialled from the WARP tunnel's own IPv6 address so
-  provider requests leave from a different `/64` after a rotation.
+  `31989`, then an ephemeral port. It starts even while WARP is connecting,
+  disconnected or in Local proxy mode, so the CLI never inherits a dead port.
+- In WARP tunnel mode, outbound connections are dialled from the WARP
+  tunnel's own IPv6 address so provider requests leave from a different `/64`
+  after a rotation.
+- In WARP Local proxy mode (port 40000 by default), the lane chains CONNECT
+  requests through the client's loopback proxy so traffic still exits through
+  WARP with `warp=on`.
+- If WARP is unavailable, the lane falls back to a direct connection instead
+  of failing with `ECONNREFUSED`.
 - `_ouiServiceJson()` writes `HTTPS_PROXY`, `https_proxy`, `HTTP_PROXY`,
   `http_proxy`, `ALL_PROXY`, `all_proxy` and `NO_PROXY` into
   `~/.config/opencode/service.json` so the CLI and its plugins inherit the
-  lane.
+  live lane. On exit, the engine removes its still-current proxy entries and
+  any legacy loopback proxy entries from 31987-31989 so a previous app's stale
+  port cannot break fresh installs.
 - The outbound firewall rule `OpenGhost-LeakGuard-CLI` blocks `opencode-cli.exe`
   from reaching public address ranges while leaving loopback and private
   ranges open, forcing CLI traffic through the lane. Creating the rule needs
@@ -137,5 +152,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\verify.ps1
 ```
 
 `verify.ps1` includes a **WARP rotation ownership** section: the bridge must
-contain no WARP mutators, must defer to the reset engine, and the engine must
-carry the full reset flow and never set WARP proxy mode.
+contain no WARP mutators, must defer to the reset engine, the engine must
+carry the full reset flow, and it must support tunnel, Local proxy and direct
+fallback egress while respecting the user's selected WARP mode.
