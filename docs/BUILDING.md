@@ -109,7 +109,7 @@ portable release zip from GitHub Releases and extract it into `app/` so that
 `src\desktop` and verify.
 
 `src\desktop` contains the editable desktop application and Open Ghost
-additions. The large upstream runtime binaries (`electron/`, `opencode-cli.exe`,
+additions. The large runtime binaries (`electron/`, `opencode-cli.exe`,
 `freebuff.exe`) come from the portable release archive.
 
 ## Troubleshooting

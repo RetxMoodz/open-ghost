@@ -233,7 +233,7 @@ covers the stock-engine service shim.
 The full component, dependency and license list is in
 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). Open Ghost is an independent
 project and is not affiliated with or endorsed by OpenCode, Electron,
-Cloudflare, or the other upstream projects.
+Cloudflare, or the other projects mentioned here.
 
 ## License
 

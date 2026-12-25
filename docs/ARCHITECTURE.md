@@ -98,8 +98,8 @@ start adopts the running instance.
 
 ## Startup guard
 
-The upstream desktop bundle gated startup behind a license check and
-version-locked `2027.x` branches. The Open Ghost patch in
+The desktop bundle includes a startup license check and version-locked
+`2027.x` branches. The Open Ghost patch in
 `scripts/apply-openghost-patch.mjs` makes the startup function return
 immediately, prevents license IPC handler registration, and folds the
 version-locked branches to constants. The dormant licensing class remains in

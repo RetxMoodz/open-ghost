@@ -17,7 +17,7 @@ what runs, what it can reach, and what the repository guarantees.
 | Offline helpers (`deps/`, `freebuff/`) | User rights | Invoked when the matching feature is used |
 
 Electron's renderer `webPreferences` keep context isolation enabled and Node
-integration disabled. The upstream activation dialog (which used
+integration disabled. The legacy activation dialog (which used
 `nodeIntegration: true`) is never opened because the startup guard returns
 before any path that creates it.
 

@@ -1,7 +1,7 @@
 # Patching the Desktop Bundle
 
 The desktop main bundle carries a startup license guard and version-locked
-`2027.x` branches from the upstream build. Open Ghost disables those branches
+`2027.x` branches. Open Ghost disables those branches
 with a deterministic, idempotent patch so the app boots straight into the
 workspace.
 
@@ -40,7 +40,7 @@ async function Wt(e={}){if(v.getVersion().startsWith(`2027.`)||!Fe())return;
 ```
 
 `Wt()` runs during `app.whenReady()` before the main window is served. In the
-upstream bundle it checked a cached license, opened the activation dialog and
+unpatched bundle it checked a cached license, opened the activation dialog and
 could quit the app.
 
 Replacement:

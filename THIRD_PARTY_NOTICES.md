@@ -8,7 +8,7 @@ licenses. Full license texts ship with the runtime and with each dependency.
 
 Versions are taken from the shipped runtime files.
 
-| Component | Version / location | License | Upstream |
+| Component | Version / location | License | Source |
 | --- | --- | --- | --- |
 | Electron | 44.9.1, `app/electron/` | MIT | https://github.com/electron/electron |
 | Chromium and Chromium third-party components | `app/electron/LICENSES.chromium.html` | BSD-style and other open-source licenses | https://www.chromium.org |
@@ -47,12 +47,12 @@ The renderer bundles fonts for document previews and math rendering under
 `src/desktop/out/renderer/assets/`. Each font file keeps its own copyright and
 license record; for example, the Liberation and Caladea families are under the
 SIL Open Font License 1.1. The bundled document-preview engines (DOCX, PPTX,
-XLSX WebAssembly modules) remain under their upstream licenses and notices.
+XLSX WebAssembly modules) remain under their original licenses and notices.
 
 ## Project relationship
 
 Open Ghost is an independent distribution built on the open-source OpenCode
-project (MIT) and the Electron runtime (MIT). Upstream copyright holders retain
+project (MIT) and the Electron runtime (MIT). Original copyright holders retain
 all rights to their work. Open Ghost is not affiliated with or endorsed by
-OpenCode, Electron, Cloudflare, or the other upstream projects. Product names
+OpenCode, Electron, Cloudflare, or the other projects listed here. Product names
 and trademarks remain the property of their respective owners.

@@ -28,6 +28,7 @@ $appMain     = Join-Path $Root 'app\desktop-pkg\out\main\index.js'
 $srcMain     = Join-Path $Root 'src\desktop\out\main\index.js'
 $launcherExe = Join-Path $Root 'app\openghost.exe'
 $cliExe      = Join-Path $Root 'app\desktop-pkg\resources\opencode-cli.exe'
+$electronExe = Join-Path $Root 'app\electron\electron.exe'
 
 Section 'Bundle gate state'
 foreach ($pair in @(@{ Name = 'app bundle'; Path = $appMain }, @{ Name = 'src bundle'; Path = $srcMain })) {
@@ -117,6 +118,15 @@ if ((Test-Path $cliExe) -and (Test-Path $hashFile)) {
 } else {
     Fail 'cannot verify CLI hash (file missing)'
 }
+
+if ($electronExe -and (Test-Path -LiteralPath $electronExe)) {
+    $vi = [System.Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path -LiteralPath $electronExe).Path)
+    if ($vi.FileDescription -eq 'Open Ghost' -and $vi.ProductName -eq 'Open Ghost' -and $vi.CompanyName -eq 'Open Ghost') {
+        Pass ('electron.exe metadata set to Open Ghost (' + $vi.FileVersion + ')')
+    } else {
+        Fail ('electron.exe metadata not set to Open Ghost: desc=' + $vi.FileDescription + ' product=' + $vi.ProductName + ' company=' + $vi.CompanyName)
+    }
+} else { Fail 'cannot verify electron.exe metadata (file missing)' }
 
 Section 'Egress route parity'
 # The renderer calls /_openghostapp/*. The bridge answers egress/usage itself

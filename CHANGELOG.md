@@ -47,6 +47,11 @@ the version in `app/VERSION`.
   proxy mode (port 40000), tunnel mode and direct fallback, routes rotation
   traces through the same lane, preserves the user's WARP mode, and removes
   its own live `service.json` proxy entry on exit.
+- Task Manager and process listings now show Open Ghost for every runtime
+  process. `scripts/set-electron-metadata.ps1` sets the RT_VERSION strings on
+  `electron.exe` to Open Ghost (`FileDescription`, `ProductName`,
+  `CompanyName`, `InternalName`, `OriginalFilename`) while keeping the
+  Electron version and other resources; the build runs it with the icon step.
 - Windows pinned-taskbar icon now shows the Open Ghost ghost instead of
   Electron's generic `AC` icon. `scripts/set-electron-icon.ps1` rewrites
   `electron.exe` icon resources and the build runs it before packaging.
@@ -65,4 +70,4 @@ the version in `app/VERSION`.
 - Startup license gate, license IPC handler registration and version-locked
   `2027.x` branches are disabled in the desktop bundle; the licensing class
   remains only as unreachable dead code.
-- Unused repository media assets and upstream-branded leftovers.
+- Unused repository media assets.

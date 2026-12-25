@@ -8,7 +8,7 @@
 .DESCRIPTION
     Order of operations:
       1. robocopy src\desktop -> app\desktop-pkg (keeps node_modules and opencode-cli.exe)
-      2. scripts\set-electron-icon.ps1                 (OpenGhost icon on electron.exe)
+      2. scripts\set-electron-icon.ps1 + set-electron-metadata.ps1
       3. node scripts\apply-openghost-patch.mjs app    (idempotent)
       4. node scripts\make-default-app.mjs --tree app  (OpenGhost default app, early app-path support)
       5. scripts\build-launcher.ps1                    (native app\openghost.exe)
@@ -43,9 +43,11 @@ Write-Host '[1/8] Staging src/desktop -> app/desktop-pkg'
 & robocopy $src $appPkg /E /PURGE /XD node_modules /XF opencode-cli.exe /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "robocopy failed with exit code $LASTEXITCODE" }
 
-Write-Host '[2/8] Setting Electron application icon'
+Write-Host '[2/8] Setting Electron application icon and metadata'
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scriptDir 'set-electron-icon.ps1') -Root $Root
 if ($LASTEXITCODE -ne 0) { throw 'Electron icon update failed' }
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scriptDir 'set-electron-metadata.ps1') -Root $Root
+if ($LASTEXITCODE -ne 0) { throw 'Electron metadata update failed' }
 
 Write-Host '[3/8] Applying Open Ghost patch'
 & $node (Join-Path $scriptDir 'apply-openghost-patch.mjs') (Join-Path $Root 'app')

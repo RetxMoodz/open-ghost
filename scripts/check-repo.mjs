@@ -189,7 +189,7 @@ if (fs.existsSync(rendererAssets)) {
 // 8. Docs sanity: no placeholder markers left behind in our own files.
 //    Bundled third-party assets under src/desktop/out/renderer/assets and
 //    src/desktop/resources are excluded (their vendored grammars contain
-//    TODO/FIXME markers upstream).
+//    TODO/FIXME markers in vendored grammars).
 const placeholders = []
 for (const abs of files) {
   if (!TEXT_EXT.has(path.extname(abs).toLowerCase())) continue
