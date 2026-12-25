@@ -1,2 +1,2 @@
-e04ce38a4b00b8be12fbafb73f251129f7fb69c730a978deb226ad7fe90e554e  openghost-2027.2.21.21-v2-beta-win-x64.zip
-25edc8cb4ac8d3382b8ff0daee156619b5c06f6c341819f35828ae5eee4a4a24  openghost-setup.exe
+619cbf811749917b180237a0894bea1cee32ccda1c1fc815cdd31f3b590eba70  openghost-2027.2.21.21-v2-beta-win-x64.zip
+1bd587f27b9ec51941540a9ff468d5d857fa09dcb6a335c65d9d1d92802b77f4  openghost-setup.exe
