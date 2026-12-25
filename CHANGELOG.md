@@ -47,6 +47,9 @@ the version in `app/VERSION`.
   proxy mode (port 40000), tunnel mode and direct fallback, routes rotation
   traces through the same lane, preserves the user's WARP mode, and removes
   its own live `service.json` proxy entry on exit.
+- WARP Local proxy mode now switches the tunnel protocol to MASQUE before
+  connecting (proxy mode rejects WireGuard), so Open Ghost's traffic stays
+  in the WARP proxy while other apps keep the real network path.
 - Task Manager and process listings now show Open Ghost for every runtime
   process. `scripts/set-electron-metadata.ps1` sets the RT_VERSION strings on
   `electron.exe` to Open Ghost (`FileDescription`, `ProductName`,

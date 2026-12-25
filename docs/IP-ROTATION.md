@@ -20,8 +20,9 @@ during `app.whenReady()`. Unless `OPENCODE_DESKTOP_TEST_ROOT` is set, `ogBoot()`
    `opencode:reload-window`, `open-ghost:backend`);
 3. keeps the user's WARP mode: in tunnel mode it sets WireGuard
    (`tunnel protocol set WireGuard`, or lowercase `wireguard` on older
-   clients); in Local proxy mode it leaves the client and proxy port alone;
-   both modes then connect;
+   clients); in Local proxy mode it switches the tunnel protocol to MASQUE
+   (Local proxy mode rejects WireGuard) and keeps the proxy port; both modes
+   then connect;
 4. starts the loopback egress lane proxy before the background service spawns
    and mirrors the live port into `~/.config/opencode/service.json`;
 5. installs the outbound leak-guard firewall rule and the autostart entry;

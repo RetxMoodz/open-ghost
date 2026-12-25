@@ -514,6 +514,10 @@ function _ouiOutput(bin, args, timeout = 10000) {
 // Newer clients only accept the enum spelling "WireGuard"; older ones only
 // accept lowercase "wireguard". Both are tried while disconnected.
 function _ouiEnsureWireGuard(bin) {
+  _ouiRefreshWarpRoute(true);
+  if (_ouiWarpProxyMode) return true;
+  const cur = _ouiOutput(bin, "settings");
+  if (/Mode:\s*Warp\b/i.test(cur) && /WARP tunnel protocol:\s*WireGuard/i.test(cur)) return true;
   _ouiRun(bin, "mode warp", 10000);
   const active = (s) => /WARP tunnel protocol:\s*WireGuard/i.test(String(s || ""));
   if (active(_ouiOutput(bin, "settings"))) return true;
@@ -523,15 +527,26 @@ function _ouiEnsureWireGuard(bin) {
   }
   return active(_ouiOutput(bin, "settings"));
 }
+function _ouiEnsureProxyProtocol(bin) {
+  const cur = _ouiOutput(bin, "settings");
+  if (/WARP tunnel protocol:\s*MASQUE/i.test(cur)) return true;
+  _ouiRun(bin, "disconnect", 10000);
+  if (!_ouiRun(bin, "tunnel protocol set MASQUE", 10000)) {
+    _ouiRun(bin, "tunnel protocol set masque", 10000);
+  }
+  return /WARP tunnel protocol:\s*MASQUE/i.test(_ouiOutput(bin, "settings"));
+}
 function _ouiEnsureWarpMode(bin, proxyMode) {
   _ouiRefreshWarpRoute(true);
-  if (proxyMode) {
+  if (proxyMode && !_ouiWarpProxyMode) {
     // Restore the user's Local proxy selection if a registration reset
     // reverted the client to its default tunnel mode.
-    if (!_ouiWarpProxyMode) {
-      _ouiRun(bin, "mode proxy", 10000);
-      _ouiRefreshWarpRoute(true);
-    }
+    _ouiRun(bin, "mode proxy", 10000);
+    _ouiRefreshWarpRoute(true);
+  }
+  if (_ouiWarpProxyMode) {
+    // WARP's Local proxy mode only works with the MASQUE protocol.
+    _ouiEnsureProxyProtocol(bin);
     return;
   }
   _ouiEnsureWireGuard(bin);
@@ -997,6 +1012,7 @@ async function _ouiKeeperTick() {
     const bin = _ouiWarpCli();
     if (_ouiWarpProxyMode) {
       if (bin) {
+        _ouiEnsureProxyProtocol(bin);
         let status = "";
         try { status = _execSync(`"${bin}" --accept-tos status`, { encoding: "utf8", timeout: 8000, windowsHide: true }); } catch {}
         if (!/Connected/i.test(status) || /Disconnected/i.test(status)) _ouiRun(bin, "connect", 15000);
@@ -1212,7 +1228,9 @@ export function ogBoot() {
     _ouiRefreshWarpRoute(true);
     const bin = _ouiWarpCli();
     if (bin) {
-      if (!_ouiWarpProxyMode) {
+      if (_ouiWarpProxyMode) {
+        _ouiEnsureProxyProtocol(bin);
+      } else {
         _ouiRun(bin, "mode warp", 10000);
         _ouiEnsureWireGuard(bin);
       }
