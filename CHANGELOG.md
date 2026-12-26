@@ -3,6 +3,18 @@
 All notable changes to Open Ghost are documented here. Release files follow
 the version in `app/VERSION`.
 
+## [Unreleased]
+
+### Fixed
+
+- Auto-continue now resumes the chat that actually hit the limit (or the chat
+  open in the toolbar when Reset was pressed) instead of a stale scan match.
+  The reset queues the active session, guarantees an app relaunch after every
+  clean, posts `{"prompt":{"text":"continue"}}` to the restarted local backend
+  (waiting for it to come up, with the CLI `run --session` command kept only
+  as a fallback), and writes every decision to `open-ghost-auto-continue.log`
+  in user data.
+
 ## [2027.2.21.21-v2-beta] - 2026-12-21
 
 ### Added

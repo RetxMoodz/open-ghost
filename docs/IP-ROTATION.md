@@ -92,9 +92,19 @@ The manual button and the automatic guard call the same reset routine:
    affected sessions to idle/succeeded without deleting chat history;
 4. writes a fresh `.updaterId`;
 5. clears stale `service.json` state and temp caches;
-6. queues affected sessions in `open-ghost-resume.json`;
-7. restarts the app; on the next start, `_ouiAutoResume()` runs
-   `opencode-cli run --session <id> continue` for recent queued sessions.
+6. queues the chat that hit the limit plus the active chat passed by the
+   toolbar in `open-ghost-resume.json`;
+7. restarts the app (the clean IPC handler relaunches itself when a chat was
+   queued, so a reset can no longer rotate + clean without restarting); on
+   the next start `_ouiAutoResume()` waits for the local backend, posts
+   `{"prompt":{"text":"continue"}}` to `/api/session/<id>/prompt`, and falls
+   back to `opencode-cli run --session <id> continue` only when that fails.
+   Decisions are recorded in `open-ghost-auto-continue.log` in user data.
+   The pass skips any queued chat that already has a newer user message than
+   the queue timestamp, so a chat or a double launch is never continued twice.
+   The cleanup waits briefly for the CLI to exit, then retries opening the core
+   SQLite database with a busy timeout, so a locked database no longer aborts
+   the reset after the CLI has been stopped.
 
 ## Auto-rotate guards
 

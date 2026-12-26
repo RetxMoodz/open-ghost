@@ -22,6 +22,14 @@
 
   const hasIPC = !!(window.electron && typeof window.electron.rotateWarp === "function");
 
+  function currentSessionId() {
+    try {
+      const route = (location.hash || "").slice(1) || location.pathname || "";
+      const m = /\/session\/([^/?#]+)/.exec(route);
+      return m && /^ses_[A-Za-z0-9]+$/.test(m[1]) ? m[1] : "";
+    } catch { return ""; }
+  }
+
   // ---------------------------------------------------------------- styles
   const style = document.createElement("style");
   style.id = "ui-toolbar-styles";
@@ -539,8 +547,9 @@
       showToast("Clearing limits…", 4000);
 
       setBusy(true, "Cleaning…");
+      const sessionId = currentSessionId();
       if (hasIPC && window.electron.cleanLimits) {
-        try { await window.electron.cleanLimits(); } catch {}
+        try { await window.electron.cleanLimits(sessionId ? { sessionId } : undefined); } catch {}
       }
       clearLocalLocks();
 

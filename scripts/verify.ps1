@@ -210,7 +210,7 @@ $engineSrc = Join-Path $Root 'src\desktop\out\main\open-ghost-engine.js'
 $engineApp = Join-Path $Root 'app\desktop-pkg\out\main\open-ghost-engine.js'
 if ((Test-Path $engineSrc) -and (Test-Path $engineApp)) {
     $engineText = [System.IO.File]::ReadAllText($engineSrc)
-    $engineMarkers = @('function executeResetLimit()', 'function _ouiRotateWarp()', 'function _ouiAutoRestart()', 'function _ouiAutoResume()', 'function _ouiStuckRescue()', 'tunnel rotate-keys', 'opencode:reset-limit', 'opencode-local.db')
+    $engineMarkers = @('function executeResetLimit(opts)', 'function _ouiRotateWarp()', 'function _ouiAutoRestart()', 'function _ouiAutoResume()', 'function _ouiStuckRescue()', 'function _ouiResumePost(', 'function _ouiRelaunch(', 'open-ghost-auto-continue.log', 'tunnel rotate-keys', 'opencode:reset-limit', 'opencode-local.db')
     $missingEngine = @($engineMarkers | Where-Object { -not $engineText.Contains($_) })
     if ($missingEngine.Count -eq 0) { Pass 'reset engine carries the full reset flow' }
     else { Fail ('reset engine missing: ' + ($missingEngine -join ', ')) }

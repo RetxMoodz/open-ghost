@@ -6,7 +6,7 @@
 // opencode-local.db / opencode-local.log).
 import { app as g, ipcMain as ee } from "electron";
 import { randomUUID as ie } from "node:crypto";
-import { existsSync as ae, mkdirSync as oe, readFileSync as y, renameSync as x, rmSync as S, writeFileSync as C } from "node:fs";
+import { existsSync as ae, mkdirSync as oe, readFileSync as y, renameSync as x, rmSync as S, writeFileSync as C, appendFileSync as _ouiAppend } from "node:fs";
 import { statSync as _ouiStat, openSync as _ouiOpen, readSync as _ouiRead, closeSync as _ouiClose } from "node:fs";
 import { homedir as se, tmpdir as w } from "node:os";
 import T from "node:path";
@@ -389,8 +389,41 @@ function _ouiInstallExitCleanup() {
 // ask the CLI to continue them. No window focus, no synthetic keystrokes.
 // ---------------------------------------------------------------------------
 function _ouiResumeFile() { return T.join(g.getPath("userData"), "open-ghost-resume.json"); }
+function _ouiAcLog(msg) {
+  try {
+    const f = T.join(g.getPath("userData"), "open-ghost-auto-continue.log");
+    try { if (_ouiStat(f).size > 262144) S(f, { force: true }); } catch {}
+    _ouiAppend(f, new Date().toISOString() + " " + String(msg) + "\n", "utf8");
+  } catch {}
+}
+function _ouiReadResume() {
+  try {
+    const d = JSON.parse(y(_ouiResumeFile(), "utf8"));
+    return d && Array.isArray(d.sessions) ? d : null;
+  } catch { return null; }
+}
+function _ouiWriteResume(data) {
+  try {
+    const f = _ouiResumeFile();
+    const tmp = f + ".tmp";
+    C(tmp, JSON.stringify(data), "utf8");
+    try { x(tmp, f); } catch { try { S(tmp, { force: true }); } catch {}; C(f, JSON.stringify(data), "utf8"); }
+  } catch {}
+}
 function _ouiSaveResume(sessions) {
-  try { C(_ouiResumeFile(), JSON.stringify({ at: Date.now(), sessions }), "utf8"); } catch {}
+  const now = Date.now();
+  const prev = _ouiReadResume();
+  const keep = prev && now - Number(prev.at || 0) <= 15 * 60 * 1000 ? prev.sessions : [];
+  const merged = [];
+  for (const s of [...(Array.isArray(sessions) ? sessions : []), ...keep]) {
+    if (!s || !s.id) continue;
+    const id = String(s.id);
+    if (!/^ses_[A-Za-z0-9]+$/.test(id) || merged.some((m) => m.id === id)) continue;
+    merged.push({ id, directory: typeof s.directory === "string" ? s.directory : "" });
+  }
+  if (!merged.length) return;
+  _ouiWriteResume({ at: now, runId: ie(), attempts: 0, sessions: merged.slice(0, 4) });
+  _ouiAcLog("queued " + merged.slice(0, 4).map((s) => s.id).join(", "));
 }
 function _ouiCliPath() {
   try {
@@ -400,42 +433,120 @@ function _ouiCliPath() {
     return ae(alt) ? alt : null;
   } catch { return null; }
 }
-function _ouiAutoResume() {
-  let data = null;
-  try { data = JSON.parse(y(_ouiResumeFile(), "utf8")); } catch { return; }
-  if (!data || !Array.isArray(data.sessions) || !data.sessions.length) return;
-  if (Date.now() - Number(data.at || 0) > 15 * 60 * 1000) { try { S(_ouiResumeFile(), { force: true }); } catch {}; return; }
-  const cli = _ouiCliPath();
-  if (!cli) return;
-  let home = "";
-  try { home = g.getPath("home"); } catch {}
-  for (const sess of data.sessions.slice(0, 3)) {
-    if (!sess || !sess.id) continue;
+function _ouiResumePost(url, password, sessionId, timeoutMs) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (v) => { if (settled) return; settled = true; resolve(v); };
     try {
-      const cwd = sess.directory && ae(sess.directory) ? sess.directory : home;
-      const child = _ouiSpawn(cli, ["run", "--session", sess.id, "continue"], {
-        cwd: cwd || undefined,
-        detached: true,
-        stdio: "ignore",
-        windowsHide: true,
-        env: process.env,
+      const u = new URL("/api/session/" + encodeURIComponent(sessionId) + "/prompt", url);
+      const payload = JSON.stringify({ prompt: { text: "continue" } });
+      const headers = { "content-type": "application/json", "content-length": Buffer.byteLength(payload) };
+      if (password) headers.authorization = "Basic " + Buffer.from("opencode:" + password).toString("base64");
+      const req = _ouiHttp.request({ hostname: u.hostname, port: u.port || 80, path: u.pathname + u.search, method: "POST", headers, timeout: timeoutMs || 15000 }, (res) => {
+        let body = "";
+        res.setEncoding("utf8");
+        res.on("data", (c) => { if (body.length < 4096) body += c; });
+        res.on("end", () => {
+          let text = "";
+          try { const j = JSON.parse(body); text = j && (j.error || j.message || j._tag) ? String(j.error?.message || j.message || j._tag) : ""; } catch {}
+          done({ ok: res.statusCode >= 200 && res.statusCode < 300, status: res.statusCode || 0, text: text.slice(0, 160).replace(/\s+/g, " ") });
+        });
       });
-      child.unref();
-    } catch {}
-  }
-  try { S(_ouiResumeFile(), { force: true }); } catch {}
+      req.on("timeout", () => { try { req.destroy(); } catch {}; done({ ok: false, status: 0, text: "timeout" }); });
+      req.on("error", (e) => done({ ok: false, status: 0, text: e && e.message ? e.message : String(e) }));
+      req.end(payload);
+    } catch (e) { done({ ok: false, status: 0, text: e && e.message ? e.message : String(e) }); }
+  });
 }
 
 
+function _ouiResumeCliFallback(sessions) {
+  const cli = _ouiCliPath();
+  if (!cli) return false;
+  let home = "";
+  try { home = g.getPath("home"); } catch {}
+  let n = 0;
+  for (const sess of sessions.slice(0, 2)) {
+    if (!sess || !sess.id) continue;
+    try {
+      const cwd = sess.directory && ae(sess.directory) ? sess.directory : home;
+      const child = _ouiSpawn(cli, ["run", "--session", sess.id, "continue"], { cwd: cwd || undefined, detached: true, stdio: "ignore", windowsHide: true, env: process.env });
+      child.on("error", () => {});
+      child.unref();
+      n++;
+      _ouiAcLog("cli fallback " + sess.id);
+    } catch (e) { _ouiAcLog("cli fallback error " + sess.id + ": " + (e && e.message)); }
+  }
+  return n > 0;
+}
+function _ouiAlreadyContinued(sessionId, sinceMs) {
+  try {
+    const p = _ouiCoreDbPath();
+    if (!p || !ae(p)) return false;
+    const db = new ce(p, { readOnly: true });
+    try {
+      db.exec("PRAGMA busy_timeout=1200;");
+      const r = db.prepare("SELECT COUNT(*) AS n FROM session_message WHERE session_id = ? AND type = 'user' AND time_created > ?").get(sessionId, Number(sinceMs) || 0);
+      return !!(r && Number(r.n) > 0);
+    } finally { try { db.close(); } catch {} }
+  } catch { return false; }
+}
+let _ouiResuming = false;
+async function _ouiAutoResume() {
+  if (_ouiResuming) return;
+  _ouiResuming = true;
+  try { await _ouiAutoResumeInner(); } finally { _ouiResuming = false; }
+}
+async function _ouiAutoResumeInner() {
+  const data = _ouiReadResume();
+  if (!data || !data.sessions.length) { _ouiAcLog("startup: no queued chat"); return; }
+  if (Date.now() - Number(data.at || 0) > 15 * 60 * 1000) { _ouiAcLog("startup: dropped stale queue"); try { S(_ouiResumeFile(), { force: true }); } catch {}; return; }
+  const runId = data.runId || "";
+  const remaining = data.sessions.slice(0, 4);
+  _ouiAcLog("pass start " + remaining.map((s) => s.id).join(", "));
+  let backend = { ok: false, url: "", password: "" };
+  for (let i = 0; i < 10 && !backend.ok; i++) {
+    backend = _ouiBackend();
+    if (!backend.ok) await _ouiSleep(1000);
+  }
+  const rest = [];
+  for (let i = 0; i < remaining.length; i++) {
+    const cur = _ouiReadResume();
+    if (!cur || cur.runId !== runId) { _ouiAcLog("pass superseded"); return; }
+    const sess = remaining[i];
+    if (_ouiAlreadyContinued(sess.id, data.at)) { _ouiAcLog("skip active " + sess.id); continue; }
+    if (backend.ok) {
+      const r = await _ouiResumePost(backend.url, backend.password, sess.id);
+      _ouiAcLog("post " + sess.id + " => " + r.status + " " + (r.ok ? "ok" : r.text));
+      if (r.ok) continue;
+    }
+    rest.push(sess);
+  }
+  if (rest.length) _ouiResumeCliFallback(rest);
+  const after = _ouiReadResume();
+  if (after && after.runId === runId) { try { S(_ouiResumeFile(), { force: true }); } catch {} }
+  _ouiAcLog("pass done");
+}
+
+function _ouiRelaunch(ms) {
+  _ouiAcLog("relaunch requested");
+  setTimeout(() => {
+    try {
+      g.relaunch();
+      _ouiAcLog("relaunch called");
+      try { g.exit(0); } catch {}
+    } catch (e) {
+      _ouiRestarting = false;
+      try { _ouiAcLog("relaunch failed: " + (e && e.message)); } catch {}
+    }
+  }, ms);
+}
 function _ouiAutoRestart() {
-  // Same ending as the manual button: relaunch the app so the UI drops the
-  // wall, then the startup resume pass continues the queued chats.
+  // Same ending as the manual button: relaunch only after reset/clean has
+  // queued the chat to resume. The startup resume pass continues it.
   if (_ouiRestarting) return;
   _ouiRestarting = true;
-  setTimeout(() => {
-    try { g.relaunch(); } catch {}
-    try { g.exit(0); } catch {}
-  }, 1500);
+  _ouiRelaunch(1500);
 }
 let _ouiRestarting = false;
 
@@ -451,23 +562,24 @@ function _ouiStuckRescue() {
     if (!ae(dbPath)) return;
     const db = new ce(dbPath);
     try {
-      const cutoff = Date.now() - 6 * 60 * 60 * 1000;
+      const cutoff = Date.now() - 15 * 60 * 1000;
       const rows = db.prepare(
         "SELECT DISTINCT m.session_id AS sid FROM session_message AS m " +
         "JOIN session_v2 AS s ON s.id = m.session_id " +
         "WHERE s.time_archived IS NULL AND m.time_created >= ? " +
         "AND json_extract(m.data, '$.finish') = 'error' " +
-        "AND (m.data LIKE '%FreeUsageLimitError%' OR m.data LIKE '%provider.free-limit%')"
+        "AND COALESCE(json_extract(m.data, '$.error.type'), '') <> 'aborted' " +
+        "AND (m.data LIKE '%FreeUsageLimitError%' OR m.data LIKE '%provider.free-limit%' OR m.data LIKE '%Free usage limit%' OR m.data LIKE '%free-limit%' OR m.data LIKE '%go-upsell%')"
       ).all(cutoff);
       const out = [];
       for (const r of rows) {
         let newest = null;
         try {
           newest = db.prepare(
-            "SELECT json_extract(data, '$.finish') AS f FROM session_message WHERE session_id = ? ORDER BY time_created DESC LIMIT 1"
+            "SELECT json_extract(data, '$.finish') AS f, COALESCE(json_extract(data, '$.error.type'), '') AS et FROM session_message WHERE session_id = ? ORDER BY time_created DESC, seq DESC LIMIT 1"
           ).get(r.sid);
         } catch {}
-        if (!newest || newest.f !== "error") continue;
+        if (!newest || newest.f !== "error" || newest.et === "aborted") continue;
         let dir = "";
         try {
           const s = db.prepare("SELECT directory FROM session_v2 WHERE id = ?").get(r.sid);
@@ -475,7 +587,7 @@ function _ouiStuckRescue() {
         } catch {}
         out.push({ id: String(r.sid), directory: dir });
       }
-      if (out.length) _ouiSaveResume(out);
+      if (out.length) { _ouiAcLog("stuck rescue " + out.map((s) => s.id).join(", ")); _ouiSaveResume(out); }
     } finally {
       try { db.close(); } catch {}
     }
@@ -553,6 +665,25 @@ function _ouiEnsureWarpMode(bin, proxyMode) {
 }
 function _ouiSleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
+}
+function _ouiKillCli() {
+  if (process.env.OPENCODE_DESKTOP_TEST_ROOT) return;
+  try { _execSync('taskkill /F /IM opencode-cli.exe', { stdio: 'ignore' }); } catch {}
+}
+function _ouiOpenCoreDb(p) {
+  for (let i = 0; i < 8; i++) {
+    try {
+      const db = new ce(p);
+      try { db.exec("PRAGMA busy_timeout=2500;"); db.prepare("SELECT count(*) FROM sqlite_master").get(); return db; } catch {}
+      try { db.close(); } catch {}
+    } catch {}
+    _ouiKillCli();
+    _ouiWait(250);
+  }
+  return null;
+}
+function _ouiWait(ms) {
+  try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch {}
 }
 function _ouiParseTrace(txt) {
   const s = String(txt || "");
@@ -765,9 +896,11 @@ function _ouiDisableExternalGuard() {
   } catch {}
 }
 
-function executeResetLimit() {
+function executeResetLimit(opts) {
   const result = { success: true, steps: [] };
   const _resumeSessions = [];
+  const _activeId = opts && typeof opts.sessionId === "string" && /^ses_[A-Za-z0-9]+$/.test(opts.sessionId) ? opts.sessionId : "";
+  if (_activeId) { _resumeSessions.push({ id: _activeId, directory: "" }); _ouiAcLog("reset active " + _activeId); }
   try {
     if (process.env.OPENCODE_DESKTOP_TEST_ROOT) {
       result.steps.push("Test root: skipped taskkill");
@@ -806,11 +939,12 @@ function executeResetLimit() {
     result.steps.push("drafts.sqlite error: " + e.message);
   }
 
+  _ouiWait(900);
   try {
     const coreDbPath = _ouiCoreDbPath();
     if (ae(coreDbPath)) {
-      const db = new ce(coreDbPath);
-      try { db.exec("PRAGMA busy_timeout=5000;"); } catch {}
+      const db = _ouiOpenCoreDb(coreDbPath);
+      if (!db) throw new Error("core db busy");
       const coreQueries = [
         "DELETE FROM session_pending;",
         "DELETE FROM event WHERE type LIKE '%fail%' OR type LIKE '%limit%';"
@@ -821,8 +955,9 @@ function executeResetLimit() {
 
       // Clear the stored refusal without deleting a single message row.
       try {
+        const _rowCutoff = Date.now() - 6 * 60 * 60 * 1000;
         const rows = db.prepare(
-          "SELECT id, session_id, data FROM session_message WHERE type='idle' AND data LIKE '%provider.free-limit%'"
+          "SELECT id, session_id, time_created, data FROM session_message WHERE type='idle' AND (data LIKE '%provider.free-limit%' OR data LIKE '%Free usage limit%' OR data LIKE '%FreeUsageLimitError%' OR data LIKE '%free-limit%')"
         ).all();
         if (rows.length) {
           const upd = db.prepare("UPDATE session_message SET data=? WHERE id=?");
@@ -838,10 +973,14 @@ function executeResetLimit() {
           }
           const ids = [...sessionIds];
           try {
+            const recent = new Set(rows.filter((r) => Number(r.time_created) >= _rowCutoff).map((r) => r.session_id));
             for (const id of ids) {
-              let dir = "";
-              try { const r = db.prepare("SELECT directory FROM session_v2 WHERE id = ?").get(id); dir = r && r.directory ? String(r.directory) : ""; } catch {}
-              _resumeSessions.push({ id, directory: dir });
+              if (!recent.has(id)) continue;
+              let row = null;
+              try { row = db.prepare("SELECT directory, time_archived FROM session_v2 WHERE id = ?").get(id); } catch {}
+              if (!row || row.time_archived) continue;
+              const dir = row.directory ? String(row.directory) : "";
+              if (!_resumeSessions.some((s) => s.id === id)) _resumeSessions.push({ id: String(id), directory: dir });
             }
           } catch {}
           const marks = ids.map(() => "?").join(",");
@@ -862,14 +1001,14 @@ function executeResetLimit() {
 
       try {
         const errs = db.prepare(
-          "SELECT id, session_id FROM session_message WHERE json_extract(data, '$.finish') = 'error' " +
-          "AND (data LIKE '%provider.free-limit%' OR data LIKE '%FreeUsageLimitError%' OR data LIKE '%go-upsell%')"
+          "SELECT id, session_id, time_created FROM session_message WHERE json_extract(data, '$.finish') = 'error' " +
+          "AND (data LIKE '%provider.free-limit%' OR data LIKE '%FreeUsageLimitError%' OR data LIKE '%Free usage limit%' OR data LIKE '%free-limit%' OR data LIKE '%go-upsell%')"
         ).all();
         if (errs.length) {
           const del = db.prepare("DELETE FROM session_message WHERE id = ?");
           for (const r of errs) {
             try { del.run(r.id); } catch {}
-            if (r.session_id && !_resumeSessions.some((x) => x.id === String(r.session_id))) {
+            if (r.session_id && Number(r.time_created) >= Date.now() - 6 * 60 * 60 * 1000 && !_resumeSessions.some((x) => x.id === String(r.session_id))) {
               let dir = "";
               try { const s = db.prepare("SELECT directory FROM session_v2 WHERE id = ?").get(r.session_id); dir = s && s.directory ? String(s.directory) : ""; } catch {}
               _resumeSessions.push({ id: String(r.session_id), directory: dir });
@@ -914,6 +1053,7 @@ function executeResetLimit() {
 
   if (_resumeSessions.length) {
     _ouiSaveResume(_resumeSessions);
+    result.queued = _resumeSessions.length;
     result.steps.push("Queued auto-continue for " + _resumeSessions.length + " chat(s)");
   }
   return result;
@@ -1052,12 +1192,14 @@ function _ouiScheduleAutoRetry() {
   _ouiAutoRetryTimer = setTimeout(() => {
     _ouiAutoRetryTimer = null;
     try { if (_ouiReadState().auto === false) return; } catch {}
-    _ouiRunAutoReset().catch(() => {});
+    _ouiRunAutoReset(_ouiAutoSessionId).catch(() => {});
   }, 45000);
 }
 
-async function _ouiRunAutoReset() {
+let _ouiAutoSessionId = "";
+async function _ouiRunAutoReset(sessionId) {
   if (_ouiAutoResetting) return;
+  if (sessionId) _ouiAutoSessionId = sessionId;
   _ouiAutoResetting = true;
   try {
     const r = await _ouiRotateWarp();
@@ -1065,7 +1207,7 @@ async function _ouiRunAutoReset() {
       _ouiAutoRetries = 0;
       _ouiRefreshWarpRoute(true);
       _ouiServiceJson();
-      executeResetLimit();
+      executeResetLimit(_ouiAutoSessionId ? { sessionId: _ouiAutoSessionId } : undefined);
       _ouiAutoRestart();
       return;
     }
@@ -1096,13 +1238,15 @@ async function _ouiGuardTick() {
     const fd = _ouiOpen(f, "r");
     try { _ouiRead(fd, buf, 0, len, _ouiTailOff); } finally { _ouiClose(fd); }
     _ouiTailOff = size;
-    if (!_ouiQuotaHit(buf.toString("utf8"))) return;
+    const chunk = buf.toString("utf8");
+    if (!_ouiQuotaHit(chunk)) return;
     const st = _ouiReadState();
     if (st.auto === false) return;
     if (Date.now() - _ouiLastLimitAt < 45000) return;
     _ouiLastLimitAt = Date.now();
     _ouiAutoRetries = 0;
-    await _ouiRunAutoReset();
+    const sm = chunk.match(/sessionID=(ses_[A-Za-z0-9]+)/);
+    await _ouiRunAutoReset(sm ? sm[1] : "");
   } catch {}
 }
 
@@ -1140,7 +1284,7 @@ function _ouiBackend() {
 }
 
 function _ouiRegisterHandlers() {
-  ee.handle("opencode:reset-limit", async (e) => executeResetLimit());
+  ee.handle("opencode:reset-limit", async (e, opts) => executeResetLimit(opts));
   ee.handle("opencode:reload-window", (e) => { e.sender.reload(); return true; });
   ee.handle("opencode:get-info", (e) => {
     let updaterId = "unknown";
@@ -1155,7 +1299,11 @@ function _ouiRegisterHandlers() {
     const ip = (await _ouiEgressIp(4000)) || st.current || "";
     return { ip, hops: Number(st.hops || 0), lastHop: Number(st.lastHop || 0), rotating: _ouiRotating, auto: !!st.auto };
   });
-  ee.handle("opencode:infinite-clean", async () => executeResetLimit());
+  ee.handle("opencode:infinite-clean", async (e, opts) => {
+    const res = executeResetLimit(opts);
+    _ouiAutoRestart();
+    return res;
+  });
   ee.handle("opencode:infinite-set-auto", (e, on) => {
     const st = _ouiReadState();
     st.auto = !!on;
@@ -1164,10 +1312,9 @@ function _ouiRegisterHandlers() {
     return { ok: true, auto: !!on };
   });
   ee.handle("opencode:restart-app", () => {
-    setTimeout(() => {
-      try { g.relaunch(); } catch {}
-      g.exit(0);
-    }, 250);
+    if (_ouiRestarting) return { ok: true, pending: true };
+    _ouiRestarting = true;
+    _ouiRelaunch(250);
     return { ok: true };
   });
   ee.handle("open-ghost:backend", async () => _ouiBackend());
@@ -1241,7 +1388,7 @@ export function ogBoot() {
   _ouiServiceJson();
   _ouiInstallAll();
   setTimeout(() => {
-    _ouiStuckRescue();
-    _ouiAutoResume();
+    try { _ouiStuckRescue(); } catch {}
+    _ouiAutoResume().catch((e) => _ouiAcLog("pass error " + (e && e.message ? e.message : e)));
   }, 7000);
 }
