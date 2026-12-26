@@ -957,7 +957,7 @@ function executeResetLimit(opts) {
       try {
         const _rowCutoff = Date.now() - 6 * 60 * 60 * 1000;
         const rows = db.prepare(
-          "SELECT id, session_id, time_created, data FROM session_message WHERE type='idle' AND (data LIKE '%provider.free-limit%' OR data LIKE '%Free usage limit%' OR data LIKE '%FreeUsageLimitError%' OR data LIKE '%free-limit%')"
+          "SELECT id, session_id, time_created, data FROM session_message WHERE type='idle' AND (data LIKE '%provider.free-limit%' OR data LIKE '%Free usage limit%' OR data LIKE '%FreeUsageLimitError%' OR data LIKE '%free-limit%') ORDER BY time_created DESC"
         ).all();
         if (rows.length) {
           const upd = db.prepare("UPDATE session_message SET data=? WHERE id=?");
@@ -1002,7 +1002,7 @@ function executeResetLimit(opts) {
       try {
         const errs = db.prepare(
           "SELECT id, session_id, time_created FROM session_message WHERE json_extract(data, '$.finish') = 'error' " +
-          "AND (data LIKE '%provider.free-limit%' OR data LIKE '%FreeUsageLimitError%' OR data LIKE '%Free usage limit%' OR data LIKE '%free-limit%' OR data LIKE '%go-upsell%')"
+          "AND (data LIKE '%provider.free-limit%' OR data LIKE '%FreeUsageLimitError%' OR data LIKE '%Free usage limit%' OR data LIKE '%free-limit%' OR data LIKE '%go-upsell%') ORDER BY time_created DESC"
         ).all();
         if (errs.length) {
           const del = db.prepare("DELETE FROM session_message WHERE id = ?");
