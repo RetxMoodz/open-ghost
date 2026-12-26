@@ -97,8 +97,9 @@ The manual button and the automatic guard call the same reset routine:
 7. restarts the app (the clean IPC handler relaunches itself when a chat was
    queued, so a reset can no longer rotate + clean without restarting); on
    the next start `_ouiAutoResume()` waits for the local backend, posts
-   `{"prompt":{"text":"continue"}}` to `/api/session/<id>/prompt`, and falls
-   back to `opencode-cli run --session <id> continue` only when that fails.
+   `{"text":"continue"}` to `/api/session/<id>/prompt` (the engine's top-level
+   prompt body), and falls back to `opencode-cli run --session <id> continue`
+   only when that fails.
    Decisions are recorded in `open-ghost-auto-continue.log` in user data.
    The pass skips any queued chat that already has a newer user message than
    the queue timestamp, so a chat or a double launch is never continued twice.
@@ -109,15 +110,20 @@ The manual button and the automatic guard call the same reset routine:
 ## Auto-rotate guards
 
 - The log guard tails `opencode-local.log` (fallback `opencode.log`) under
-  `opencode/log/` and matches quota/limit errors (`FreeUsageLimitError`,
-  `provider.free-limit`, `free-limit`, `rate limit exceeded`, `quota exceeded`,
-  and related patterns).
-- The renderer toolbar (`infinite-toolbar.js`) also watches the UI for the
-  limits notice and invokes the same reset IPC.
-- Auto-rotate is skipped while busy or within 45 seconds of the last automatic
-  limit action. It respects `auto: false` in `infinite-state.json`, which the
-  toolbar toggles through `opencode:infinite-set-auto`.
-- Failed automatic rotations retry after 45 seconds, up to two times.
+  `opencode/log/` and starts watching at the current end of the file, so a
+  relaunch never replays errors that were already handled. Only `ERROR`/`WARN`
+  lines containing an actual free-limit failure (`FreeUsageLimitError`,
+  `Free usage limit reached`, `provider.free-limit`, `freeUsageExceeded`)
+  count; prompts, tool output and info chatter that merely mention a limit
+  are ignored.
+- The renderer toolbar no longer infers a limit from DOM text; auto-rotate is
+  driven only by the log guard.
+- Auto-rotate is skipped while busy, within 45 seconds of the last automatic
+  limit action, and within 120 seconds of the last WARP hop or automatic reset
+  recorded in `infinite-state.json` (so the cooldown survives relaunches). It
+  respects `auto: false` in `infinite-state.json`, which the toolbar toggles
+  through `opencode:infinite-set-auto`.
+- Failed automatic rotations retry after 90 seconds, up to two times.
 
 ## Egress bridge (`packaging/egress-bridge.mjs`)
 

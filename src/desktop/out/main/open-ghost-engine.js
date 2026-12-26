@@ -439,7 +439,10 @@ function _ouiResumePost(url, password, sessionId, timeoutMs) {
     const done = (v) => { if (settled) return; settled = true; resolve(v); };
     try {
       const u = new URL("/api/session/" + encodeURIComponent(sessionId) + "/prompt", url);
-      const payload = JSON.stringify({ prompt: { text: "continue" } });
+      // This engine's POST /api/session/:id/prompt expects the top-level
+      // {id?, text, files?, agents?, skills?, metadata?, delivery?, resume?}
+      // shape. A nested {prompt:{text}} is rejected with "Missing key ["text"]".
+      const payload = JSON.stringify({ text: "continue" });
       const headers = { "content-type": "application/json", "content-length": Buffer.byteLength(payload) };
       if (password) headers.authorization = "Basic " + Buffer.from("opencode:" + password).toString("base64");
       const req = _ouiHttp.request({ hostname: u.hostname, port: u.port || 80, path: u.pathname + u.search, method: "POST", headers, timeout: timeoutMs || 15000 }, (res) => {
@@ -1064,11 +1067,20 @@ function executeResetLimit(opts) {
 // ---------------------------------------------------------------------------
 let _ouiKeepTimer = null;
 let _ouiGuardTimer = null;
-let _ouiTailOff = 0;
+let _ouiTailOff = -1;
 let _ouiLastLimitAt = 0;
 
 function _ouiQuotaHit(text) {
-  return /FreeUsageLimitError|provider\.free-limit|free-limit|Free usage limit|freeUsageExceeded|Rate limit exceeded|quota[_ ]?exceeded|usage[_ ]?limit/i.test(String(text || ""));
+  // Only real engine error lines count. Matching loose phrases anywhere in
+  // log text (prompts, tool output, plugin chatter) rotated WARP while the
+  // account was still fine.
+  const s = String(text || "");
+  for (const line of s.split(/\r?\n/)) {
+    if (!line) continue;
+    if (!/level=(?:ERROR|WARN)\b/i.test(line)) continue;
+    if (/(?:FreeUsageLimitError|Free usage limit reached|provider\.free-limit|freeUsageExceeded)/i.test(line)) return true;
+  }
+  return false;
 }
 
 // Outbound kill-switch: the CLI may reach loopback only. Public ranges are
@@ -1193,15 +1205,16 @@ function _ouiScheduleAutoRetry() {
     _ouiAutoRetryTimer = null;
     try { if (_ouiReadState().auto === false) return; } catch {}
     _ouiRunAutoReset(_ouiAutoSessionId).catch(() => {});
-  }, 45000);
+  }, 90000);
 }
 
 let _ouiAutoSessionId = "";
 async function _ouiRunAutoReset(sessionId) {
   if (_ouiAutoResetting) return;
-  if (sessionId) _ouiAutoSessionId = sessionId;
+  _ouiAutoSessionId = sessionId || "";
   _ouiAutoResetting = true;
   try {
+    try { const s0 = _ouiReadState(); s0.autoResetAt = Date.now(); _ouiWriteState(s0); } catch {}
     const r = await _ouiRotateWarp();
     if (r && r.ok) {
       _ouiAutoRetries = 0;
@@ -1226,10 +1239,11 @@ async function _ouiGuardTick() {
     const f = T.join(_ouiLogDir, ae(T.join(_ouiLogDir, "opencode-local.log")) ? "opencode-local.log" : "opencode.log");
     let size = 0;
     try { size = _ouiStat(f).size; } catch { return; }
-    if (!_ouiTailOff || size < _ouiTailOff) {
-      // First look starts at the tail of the log, never at byte 0 of a huge
-      // old file (which used to hide the fresh error and replay stale ones).
-      _ouiTailOff = _ouiTailOff === 0 ? Math.max(0, size - 262144) : size;
+    if (_ouiTailOff < 0 || size < _ouiTailOff) {
+      // Start watching at the current end of the log. Pre-existing errors
+      // were handled by the previous instance; replaying the last 256 KB
+      // after every relaunch caused repeated rotations with no new limit hit.
+      _ouiTailOff = size;
       return;
     }
     if (size === _ouiTailOff) return;
@@ -1243,6 +1257,10 @@ async function _ouiGuardTick() {
     const st = _ouiReadState();
     if (st.auto === false) return;
     if (Date.now() - _ouiLastLimitAt < 45000) return;
+    // Cooldown survives relaunches: never rotate twice in quick succession
+    // just because another old/new error line arrived.
+    if (Date.now() - Number(st.lastHop || 0) < 120000) return;
+    if (Date.now() - Number(st.autoResetAt || 0) < 120000) return;
     _ouiLastLimitAt = Date.now();
     _ouiAutoRetries = 0;
     const sm = chunk.match(/sessionID=(ses_[A-Za-z0-9]+)/);

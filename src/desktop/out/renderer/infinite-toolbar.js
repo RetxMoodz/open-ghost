@@ -668,32 +668,11 @@
     }, CONFIRM_DELAY_MS);
   }
 
-  const observer = new MutationObserver((records) => {
-    if (!autoRotate || busy) return;
-
-    // A big batch means a session/history render, not a live notice.
-    let elementAdds = 0;
-    for (const r of records) if (r.type === "childList") elementAdds += r.addedNodes.length;
-    if (elementAdds > 15) return;
-
-    for (const r of records) {
-      if (r.type === "characterData") {
-        const el = r.target && r.target.parentElement;
-        const txt = el ? (el.innerText || "").trim() : "";
-        if (el && txt && txt.length <= SHORT_TEXT_MAX && hasLimitText(txt)) {
-          consider(el);
-          return;
-        }
-        continue;
-      }
-      for (const n of r.addedNodes) {
-        if (n.nodeType !== 1) continue;
-        const el = noticeIn(n);
-        if (el) { consider(el); return; }
-      }
-    }
-  });
-  observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+  // Auto-rotate is driven only by the main-process log guard, which matches
+  // actual engine error lines. Scanning rendered DOM text rotated on normal
+  // chat text or tool output that merely mentioned a limit phrase, so the
+  // in-page observer is intentionally not attached.
+  const observer = null;
 
   // ---------------------------------------------------------------- Auto JB
   const jbGroup = document.getElementById("og-jb-group");

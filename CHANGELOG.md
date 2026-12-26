@@ -10,10 +10,15 @@ the version in `app/VERSION`.
 - Auto-continue now resumes the chat that actually hit the limit (or the chat
   open in the toolbar when Reset was pressed) instead of a stale scan match.
   The reset queues the active session, guarantees an app relaunch after every
-  clean, posts `{"prompt":{"text":"continue"}}` to the restarted local backend
+  clean, posts `{"text":"continue"}` to the restarted local backend
   (waiting for it to come up, with the CLI `run --session` command kept only
   as a fallback), and writes every decision to `open-ghost-auto-continue.log`
   in user data.
+- Auto-rotate no longer fires from ordinary chat/tool text or replays old log
+  errors after a relaunch. The log guard only accepts `ERROR`/`WARN` engine
+  lines with a real free-limit failure, starts at the current end of the log,
+  and enforces a 120-second cooldown persisted in `infinite-state.json`; the
+  renderer DOM limit observer was removed.
 
 ## [2027.2.21.21-v2-beta] - 2026-12-21
 
