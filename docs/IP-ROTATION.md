@@ -111,11 +111,12 @@ The manual button and the automatic guard call the same reset routine:
 
 - The log guard tails `opencode-local.log` (fallback `opencode.log`) under
   `opencode/log/` and starts watching at the current end of the file, so a
-  relaunch never replays errors that were already handled. Only `ERROR`/`WARN`
-  lines containing an actual free-limit failure (`FreeUsageLimitError`,
-  `Free usage limit reached`, `provider.free-limit`, `freeUsageExceeded`)
-  count; prompts, tool output and info chatter that merely mention a limit
-  are ignored.
+  relaunch never replays errors that were already handled. Only `ERROR` lines
+  for the main session drain (`Failed to drain Session`) carrying an actual
+  free-limit failure (`FreeUsageLimitError`, `Free usage limit reached`,
+  `provider.free-limit`, `freeUsageExceeded`) count; prompts, tool output,
+  info chatter and background title/summary failures that merely mention a
+  limit are ignored.
 - The renderer toolbar no longer infers a limit from DOM text; auto-rotate is
   driven only by the log guard.
 - Auto-rotate is skipped while busy, within 45 seconds of the last automatic

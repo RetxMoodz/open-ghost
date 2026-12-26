@@ -1078,6 +1078,10 @@ function _ouiQuotaHit(text) {
   for (const line of s.split(/\r?\n/)) {
     if (!line) continue;
     if (!/level=(?:ERROR|WARN)\b/i.test(line)) continue;
+    // Only the main session drain failing means the chat actually hit the
+    // wall. A background title/summary/model request hitting a quota while
+    // the active chat still works must not trigger a rotation.
+    if (!/\bmessage="Failed to drain Session"/.test(line)) continue;
     if (/(?:FreeUsageLimitError|Free usage limit reached|provider\.free-limit|freeUsageExceeded)/i.test(line)) return true;
   }
   return false;

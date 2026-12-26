@@ -15,10 +15,10 @@ the version in `app/VERSION`.
   as a fallback), and writes every decision to `open-ghost-auto-continue.log`
   in user data.
 - Auto-rotate no longer fires from ordinary chat/tool text or replays old log
-  errors after a relaunch. The log guard only accepts `ERROR`/`WARN` engine
-  lines with a real free-limit failure, starts at the current end of the log,
-  and enforces a 120-second cooldown persisted in `infinite-state.json`; the
-  renderer DOM limit observer was removed.
+  errors after a relaunch. The log guard only accepts `ERROR` lines where the
+  main session drain failed with a real free-limit error, starts at the
+  current end of the log, and enforces a 120-second cooldown persisted in
+  `infinite-state.json`; the renderer DOM limit observer was removed.
 
 ## [2027.2.21.21-v2-beta] - 2026-12-21
 
